@@ -1,6 +1,6 @@
 ---
 name: product-render
-version: 0.3.0
+version: 0.3.1
 description: 真实硬件产品渲染。把 KiCad PCB 或整机模型（GLB/BLEND/STL/OBJ）做成影棚图。保留板、壳、排线、表带的装配关系，从同一场景输出正交俯视、三分之四斜视、接口微距；也可多件平铺。支持纯黑背景与深蓝灰托盘、浅灰无缝背景、哑光阻焊及缎面金属。用 kicad-cli 快速看板，或用 Blender Cycles 拍宣传图。适用「产品图、PCB 美图、拆解图、像参考图的质感、给 deck 配板子图」。尺寸图走 dimensional-drawing，实拍标注走 pcb-photo-annotate。
 ---
 
@@ -42,7 +42,7 @@ description: 真实硬件产品渲染。把 KiCad PCB 或整机模型（GLB/BLEN
 
 做不了、要改源设计的：`DISP` 这类反白标签、logo、安装孔、`BAT CONN` 贴纸——得在 KiCad 丝印层或 3D 模型里真画出来，渲染不会凭空生成。
 
-装配 STEP 导入发白、需要用实际 Gerber 恢复黑色板面，或需要补接口低机位和反侧细节时，读 [黑色阻焊装配与多角度](references/assembled-pcb.md)。
+装配 STEP 导入发白、需要用实际 Gerber 恢复黑色板面、核对实单阻焊/丝印/接口简模与光固化透明壳材质时，读 [黑色阻焊装配与多角度](references/assembled-pcb.md)。
 
 ## B. 跑法
 
@@ -78,6 +78,7 @@ blender -b --factory-startup --python-exit-code 1 --python $S/studio.py -- \
 3. **过曝**：blender 出图后统计近白像素（三通道 ≥0.995），超过 1% 报错退出。反例：`--expo 24` 必须红（实测 1.8%，退出码 1；正常出图 0.0%）。
 4. **质感对数字**：`python3 compare.py 参考图... -- 渲染图...`。同镜头、同类区域才直接比较金色、亮度分位数、近黑占比。黑底面积会拉低整图亮度，橙色 FPC 也可能落入金色筛选；要看板面或触点时，先取画面里对应区域再对照。
 5. 以 100% 缩放复核板名、丝印、接口开口朝向、针脚和排线。真实模型与占位件分别说明，宣传图显眼处的接口若缺模型，先补真实模型或在交付时标出缺失；高光剪切比例低只能说明整图没有大面积过曝。
+6. **开渲前核对最新下单真源**：多轮改板改壳项目开渲前，逐项核对工厂订单回执与终版制造包的四件事——① 实单阻焊颜色与表面处理（禁止为凑风格把绿油 OSP 板擅自染成黑金）；② 实单板厚及配套加高壳体（如 `0.8 mm` 原型板升 `1.6 mm` 投产板）；③ 去除了早期中文测试字与边框的终版生产丝印 Gerber（`1500 DPI`）；④ 电极圆片、铆钉等外露金属件的最终统一外径与镀层（禁止沿用早期混装尺寸）。细则与反例见 `references/assembled-pcb.md`。
 
 ## D. 坑（都踩过）
 
@@ -95,3 +96,4 @@ blender -b --factory-startup --python-exit-code 1 --python $S/studio.py -- \
 - **CPU 低 ≠ 卡死**：首次 Metal 渲染时 `MTLCompilerService` 在编内核（实测占 237% CPU、1.36 GB，数分钟），之后走缓存。看日志进度，别杀。
 - **x86 的 `python3` 起 kicad-cli 慢 5 倍**：本机 `/usr/bin/env python3` 是 x86，子进程走 Rosetta。用 arm64 Python。
 - **缺 3D 模型的件会渲染成裸焊盘**（C08B 主控 U13 就是：`QFN-48-1EP_6x6mm_P0.4mm_EP4.6x4.6mm.step` 在 KiCad 10 自带库和 GitLab 官方仓库 master/10.0/9.0 都不存在）。`pcb_render.py` 在渲染副本里按顺序补：(1) 路径能解析就不动（`${KIPRJMOD}` = 板子目录，`${KICADn_3DMODEL_DIR}` = KiCad.app 自带库）；(2) 找不到就在同一 git 仓库按文件名找，唯一命中就换路径——板子从别处复制来时 `${KIPRJMOD}` 会断，而且模型常被 `.gitignore` 掉，所以 `git ls-files -co` 不能加 `--exclude-standard`；(3) 还找不到就按封装的 F.Fab/B.Fab 外形生成黑色长方体 VRML（高 0.85 mm）。本来就没写 model 的件（测试点、FPC 焊盘）不碰。日志 `FALLBACK_MODEL` / `MODEL_FOUND_IN_REPO` / `MISSING_MODEL_NO_FAB` 逐个列出。C08B 实测：3 个缺失（U13、U3、J_AFE）→ 0，网格 459 → 462。补的是占位体，不是真实封装外形（没有引脚、没有丝印标记）。
+- **EDA 导出的 STEP 接口简模失真、光固化透明壳顶灯白块与跨板变换手性坑**：嘉立创/KiCad 常把贴片 Type-C 母座导出成梯形实心银块，特写前须对照 BOM 与 SMT 图剔除旧体并补三材质跑道母座；SLA 8001 透明壳须清零白色次表面散射、用 `Layer Weight` 控制正视低混高透且配 `EdgeSplit(30°)` 防顶灯死白方块；跨版本换 PCBA 必验 `det(R) == +1` 防镜像。参数与证据见 `references/assembled-pcb.md`。
