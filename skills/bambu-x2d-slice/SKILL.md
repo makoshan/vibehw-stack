@@ -1,6 +1,6 @@
 ---
 name: bambu-x2d-slice
-version: 0.1.1
+version: 0.1.2
 description: 使用本机 Bambu Studio 为 X2D 将独立 STL 切片并交付含 G-code 的 3mf，支持 PETG+PLA 支撑界面、PETG+TPU 95A 双喷嘴软硬同盘及夜间低速静音模式；用于排盘、材料映射、支撑和切片验证，不负责修改 CAD。
 ---
 
@@ -24,6 +24,8 @@ description: 使用本机 Bambu Studio 为 X2D 将独立 STL 切片并交付含 
 双材料要明确主体、支撑树干、支撑界面分别用什么。界面零间距是具体材料配对的候选参数，不是通用值。喷嘴映射必须核对导出结果，不能只看输入配置。按当前喷嘴有效范围放置擦料塔。
 
 - **X2D 双喷嘴异温软硬料（如 `PETG + TPU 95A`）同盘 CLI 必传 `--allow-mix-temp=1` 等号语法，禁空格拆参。** 情形：用 BambuStudio CLI 将多个刚性件（`T0=PETG`）与柔性件（`T1=TPU 95A`）排在同一盘双喷嘴切片。规则：传 `--allow-multicolor-oneplate --allow-mix-temp=1 --load-filament-ids "1,1,...,2,2"`；**`--allow-mix-temp=1` 必须带等号**——写成空格 `--allow-mix-temp 1` 时，`02.08.02.61` CLI 会把 `"1"` 当成额外输入 STL 路径，报 `loaded_filament_ids size N should be the same with input files size N+1`（退出码 `254`）；启用擦料塔且断言全盘 `0` Brim 时显式设 `prime_tower_brim_width="0"`；若需 `0` 换头单料过夜试装，可将柔性表带改为 `0.48 mm`（`3` 层）分段槽轨薄片走单 `PETG` 同盘切出。证据：2026-11-22 10 件试装包同盘 `PETG+TPU` 切片踩中空格参数 `exit 254` 与擦料塔默认裙边，改等号语法与 `prime_tower_brim_width="0"` 后 `exit 0`（93 层、26 次换头、`0` Support/`0` Brim，提交 `27fc9424a`）。置信：低（单次 Bambu Studio `02.08.02.61` CLI 复现，第二次出现再升）。
+- **X2D 双喷嘴机 CLI 切单耗材 `.3mf` 必补齐 2 元 `flush_multiplier` 与匹配冲刷矩阵，并用 CLI 重序列化门禁拦截 `Serializing NaN`。** 情形：用 Bambu Studio CLI（`02.08.02.61`）为双喷嘴 X2D 生成仅含 1 种耗材（`len(filament_settings_id)==1`）的 `.3mf`，随后在连接双喷嘴打印机的 Studio GUI 打开、改料或重切。规则：① 打包 `.3mf` 的 `Metadata/project_settings.config` 必须对齐双喷嘴 2 元乘数 `flush_multiplier=["1","1"]`、`flush_multiplier_fast=["1.2","1.2"]`，单耗材设 `flush_volumes_matrix=["0","0"]`、`flush_volumes_vector=["140","140","140","140"]`（双耗材设 8 元 `["0","152","152","0","0","152","152","0"]`），禁止遗留单元 `["1"]` 叠 16 元旧默认矩阵；② 交付前必跑一次 `BambuStudio --export-3mf` 加载导出重序列化自检，断言日志不含 `Failed to serialize` 或 `NaN`。证据：2026-12-10 X2D 单料外壳 `.3mf` 因 `flush_multiplier=["1"]` 缺右喷嘴第 2 元，GUI 组装 `2×2×2=8` 元双头矩阵时在 `#4`（右喷嘴首格）算出 `NaN` 弹窗阻断（`size=8 values=[0,152,152,0,#4:NaN,152,152,0]`）；补齐 2 元乘数与矩阵后 CLI 重序列化 `exit 0`、GUI 正常切出 `37m13s / 9.40g`。置信：高（字段级根因定位 + CLI 重序列化与 GUI 发送闭环）。
+- **X2D 双喷嘴「发送打印任务」灰钮（红叹号 `无法自动匹配到合适的材料`）：按右主喷嘴（AMS）与左辅助喷嘴（外挂架）核对分组。** 情形：切片完成后点打印，弹窗内耗材框带红色感叹号且右下角「发送」置灰。规则：先点红叹号下拉箭头选同材料槽位；若下拉无匹配槽且目标卷（如外挂 `PLA Basic` / `TPU 95A`）实际挂在左辅助喷嘴（而单料 `.3mf` 默认分给右主喷嘴 `AMS`），点弹窗绿字「对耗材左右分组不满意？重新分组并切片 ->」切至辅助喷嘴重切（新塞入未登记类型的料盘先去「设备」页点铅笔登记材料），严禁跨温跨材（如将 `220°C` PLA 切片强指派给 `250°C` PETG 槽）硬发。证据：2026-12-10 X2D 发送 `PLA Basic` 外壳盘因主喷嘴 `AMS` 空槽灰钮阻断，按「下拉选槽 → 绿字重分组切辅助喷嘴 → 设备页登记类型」三步排障顺利发印。置信：高（X2D 双喷嘴主/辅分组机制实操验证）。
 - **夜间睡眠静音切片须同步压低 6 元挤出机速度/加速度数组、关辅助风扇，并在 G-code 正文核验实际 `G1 F` 与 `M204`。** 情形：打印机在卧室/书房过夜运行，仅开面板「静音模式（50% 速度）」挡不住 `1000 mm/s` 空驶、`10000 mm/s²` 换向砸框声与辅助冷却风扇呼啸。规则：① X2D 官方 `process` 预设的速度/加速度多为长度 6 的字符串数组，覆盖时按原数组长度整组写入：空驶 `travel_speed` `1000→180 mm/s`、外/内墙 `45/65 mm/s`、默认/空驶加速度 `10000→1500 mm/s²`、外墙加速度 `800 mm/s²`、`machine.silent_mode="1"`；② 耗材 JSON 设 `additional_cooling_fan_speed=["0"]` 关停辅助鼓风机，保留喷嘴模型风扇（PETG `15%–35%`）防悬垂塌陷；③ 解压 `Metadata/plate_1.gcode` 跳过起始宏（`LAYER_CHANGE` 之后）实测最大/P95 `G1 F` 换算速度与 `M204 S` 加速度，确认上限真实生效。证据：2026-11-22 X2D 10 件全套夜间静音盘实测正文 P95 速度 `180.0 mm/s`、最大加速度 `1500 mm/s²`、辅助风扇归零，双喷嘴估算 `251.7 min`、单 `PETG` 零换头版 `186.4 min`（提交 `27fc9424a`）。置信：低（单次 G-code 指令逐行核验，体感分贝待实打复核）。
 
 ## 验证与交付
