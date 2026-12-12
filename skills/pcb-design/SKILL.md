@@ -1,7 +1,7 @@
 ---
 name: pcb-design
 metadata:
-  version: "0.9.5"
+  version: "0.9.6"
 description: 绘制、整理或评审电路原理图，以及设计或评审 PCB 时使用；覆盖保电路重画、逐脚核对、布局布线、打板文件和首板调试。
 ---
 
@@ -18,6 +18,7 @@ description: 绘制、整理或评审电路原理图，以及设计或评审 PCB
 > - [PEI §x / p.xx]：Scherz《Practical Electronics for Inventors》第 1 版（2000），书页
 > - [PPE §x / p.xx]：Kassakian 等《Principles of Power Electronics》（MIT，1991），书页
 > - [OC p.xx]：Schlaepfer & Oskay《Open Circuits》（2023），书页
+> - [epc pN]：EPC WP010《Optimizing PCB Layout》；[cornell pN]：Cornell ECE 3400 Lecture 15《Printed Circuit Board Design》。pN 为 PDF 页码
 > - [补充]：通用工程常识，不是上述来源原话
 >
 > 数值都只是起点，以器件手册、板厂能力和计算器为准。来源之间的冲突见 `references/conflicts.md`；逐讲要点见 `references/mit-course-notes.md`；AoE 摘录见 `references/aoe-notes.md`；高速/射频要点（λ/12 判据、叠层、USB、晶振、50 Ω 馈线，对照 C06/C07）见 `references/sierra-notes.md`；电源完整性（目标阻抗、去耦数量）、串扰、阻抗线和过孔制造数值见 `references/hspcb-notes.md`；PEI / PPE / OC 三本书的摘录见 `references/books-pei-ppe-oc.md`；AoE3 x-Chapters（电容介质、电阻、TVS、高速运放布板、隔离电源噪声、调试）见 `references/aoe3-xch-notes.md`；AoE3 中译上册（去耦与虚地、接地、精密漏电/热电势、输入保护与 ESD、MOSFET 散热）见 `references/aoe3-cn-notes.md`；嘉立创EDA 实操课（STM32 板全流程、嘉立创EDA 设计规则默认值和操作坑、讲师说法纠错）见 `references/jlc-master-course-notes.md`；六层高速板实操（逻辑派 FPGA-G1：BGA 深度估层数、6 层叠层取舍、50/90/100 Ω 规则、DDR3 分组与扇孔、区域规则、焊盘对等长、板边缝合孔、出图下单）见 `references/lckfb-6layer-hs-course-notes.md`（转写数值多数待核）。
@@ -80,6 +81,7 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
   - 数字电路"大方地"撒旁路电容，再零星放几个钽电容储能（书中给的是 10µF/20V）[AoE §9.11]
   - 无论数字还是模拟，电源对地都要旁路；不旁路的电源线会引起怪现象和振荡 [AoE §9.11]
   - 钽电容和瓷片电容并联可能在几十到几百 MHz 形成寄生谐振甚至自激，要留意 [AoE §7.23]
+  - 摆放经验值：电源入口或 IC 电源轨旁 2.2–10µF，长电源走线沿途 100nF–1µF，IC 引脚旁 10–100nF [cornell p39]
 - 电容介质稳定性：C0G/NP0 > X7R > X5R > Y5V [MIT26 L02]。X7R 这类代号只管温度，不管直流偏压：10 nF/50 V X7R 加到 50 V 剩一半，Y5V 30 V 剩 1/4，有效容值查厂家偏压曲线；高 K 陶瓷还会老化掉容、随交流幅度变容，定时/滤波/振荡只用 C0G 或 PPS/PEN 薄膜 [AoEx §1x.3.5–1x.3.11 p38–43]
 - MnO₂ 固态钽电容在大 dV/dt 下会爆，不放输入电源轨/热插拔轨；储能优先固态聚合物铝电解（低温 ESR 也稳）[AoEx §1x.3.2, §1x.3.11 p36, p43]（取舍见 conflicts C19）
 - 采样电阻一律四线（Kelvin）取压；精密分压按误差预算选温漂档（厚膜 ±100/200 ppm、薄膜 ±10/5 ppm）；高压分压多颗串联、选大封装（厚膜电压系数随阻值增大、封装减小变差）[AoEx §1x.2 p20–25]
@@ -133,7 +135,7 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 ## 阶段 3：封装与库
 - [ ] 每个封装都对照手册的推荐焊盘核过，引脚 1 有明确标记 [补充]
 - [ ] 原理图引脚号和封装焊盘一一对应（尤其是 SOT-23、连接器、MOSFET 的 GDS 顺序）[补充]
-- [ ] 打 1:1 纸样，把实物器件放上去比一比（连接器和非标件）[补充]
+- [ ] 打 1:1 纸样，把实物器件放上去比一比（连接器和非标件）[补充；cornell p8]
 - [ ] 有 3D 模型，查过和外壳是否干涉
 - [ ] 封装含：焊盘、方向标记（pin1 点）、散热焊盘/散热孔、位号；钢网（锡膏层）开口已检查 [MIT26 L05]
 - [ ] 二极管封装的缺口/色带一侧是阴极；IC 的点或缺口是 pin1 [MIT26 L05]
@@ -243,7 +245,7 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
   - MIT 例题：10A、温升 20°C，需要约 250 平方 mil 截面，1oz 铜约 200mil 宽，2oz 铜约 100mil 宽；内层散热差，要更宽 [MIT26 L07，引 IPC-2221A]
   - AoE 表（2oz 铜，其它铜厚按比例换算）：10°C 温升时 0.5A/1A/2A/5A/10A/20A 分别约 0.004"/0.008"/0.020"/0.070"/0.170"/0.425" [AoE §12.07]
   - 课程演示口径：10mil 线约 1A、温升约 20°C；电源线设计值至少放大到 1.5–2.5 倍 [课程 L06]
-- 大电流网络用铺铜代替走线；电源可以先布，用"树形"分配：粗干线进区域，再分细支线 [MIT26 L06/R05]
+- 大电流网络（约 500mA 以上）用铺铜代替走线 [cornell p28]；电源可以先布，用"树形"分配：粗干线进区域，再分细支线 [MIT26 L06/R05]
 - 大电流线优先走外层（散热好）[MIT26 R05]；插件焊盘的连线加粗，更耐焊接热 [MIT26 R05]
 - 走线尽量短；长线不要绕成环（会拾取磁通）；不要留没有端接的长线（高频时就是天线）[MIT26 L06]
 - 高频/噪声线与其它线分开；平行线间距越大耦合越弱，能垂直交叉就别平行；空间不够就在中间加地线、铺地或过孔墙（讲义仿真 2mm 间距加地/过孔屏蔽改善 > 20dB）[MIT26 L08]
@@ -258,7 +260,7 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 - 大电流和小信号不要共用地线段：大电流回流的 IR 压降不能出现在小信号输入的参考地上；各级电源都从稳压器输出端（检测点）分别引出 [AoE §7.24]
 - 高压：留够电气间隙（空气中）和爬电距离（沿板面），按 IPC-2221 或安规算；不同标准差别很大。开槽可增加爬电距离；高压走线和焊盘用圆角，避免电晕 [MIT26 L07]
 - AoE 经验：高压线间距按 5V/mil（约 0.2V/µm），避免尖角 [AoE §12.07]（这个数值和安规差很多，见 conflicts C2）
-- 开关回路：di/dt 大的环路面积越小越好。回流放在紧邻的第 2 层，比放在底层（环路包含整块板厚）寄生电感小得多；寄生电感会和电路电容振铃（讲义引 EPC 资料对比 1.6nH 与 0.4nH 的振铃）；高 dv/dt 节点铜皮面积尽量小，减少寄生电容 [MIT26 L07]
+- 开关回路：di/dt 大的环路面积越小越好。回流放在紧邻的第 2 层，比放在底层（环路包含整块板厚）寄生电感小得多；寄生电感会和电路电容振铃（讲义引 EPC 资料对比 1.6nH 与 0.4nH 的振铃，原文与摆法见 `references/epc-notes.md`）；高 dv/dt 节点铜皮面积尽量小，减少寄生电容 [MIT26 L07]
 - 3W 原则：平行的敏感线之间，中心距 ≥ 3 倍线宽，减小串扰 [补充]
 - 差分对要等长、等距，尽量少打过孔，一直保持在同一个参考平面上 [补充]
 - 走线别出现锐角，拐角用 45° 或圆弧（主要为了可制造性）[补充]
@@ -399,6 +401,8 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 17. MOS 器件、JFET、激光二极管最怕 ESD；不要带电插拔 ESD 敏感器件 [PEI §14.1.2–14.1.3 p425–426]
 18. 测量假象先排除：示波器地夹夹在开关电源地上也会看到开关尖峰（共模电流走探头地线），测纹波用短接地弹簧，先做探头碰自己地的空测对照；信号远超屏幕时示波器过驱动会拖出几百 µs 假尾巴 [AoEx §9x.20 p452, §4x.12.2 p343–344]
 19. 找干扰源：用尖峰本身触发、量出周期再对号（书中 13 ms → 风扇）；热像仪找短路和反接件，亮金属发射率低要贴黑电工胶带再测 [AoEx §9x.21.3 p456–457, §9x.24.2 p467]
+20. 手焊顺序：先贴片后插件；贴片从小到大（先 IC，再阻容），插件从矮到高；可以焊一级测一级 [cornell p22]
+21. 焊完先目检每个焊点（要有正常的焊角），再用通断档量：引脚到焊盘 < 1Ω，相邻引脚之间开路 [cornell p24]
 
 ---
 
@@ -441,6 +445,8 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 - pcb.mit.edu（IAP 2026）：Lecture 01–08、10、11 讲义，Recitation 01–08，Lab 01–08，元件选型指南、封装作业、板厂下单指南、Technical Resources 页（含 IPC-2221A、MIL-STD-275E、Perreault 6.334 layout 讲义）
 - Horowitz & Hill《The Art of Electronics》第 2 版：§6.16–6.21 稳压与开关电源，§7.11–7.21 噪声，§7.22–7.25 干扰、屏蔽与接地，§9.11–9.12 板上/板间互连，§12.04–12.08、12.13 PCB 制作与结构，§6.04 功率管与散热，§9.14 驱动线缆，§13.09–13.10 传输线、桩线与巴伦（PDF 页码 = 书页 − 52）
 - Sierra Circuits《High-Speed PCB Design Guide》2020（摘录见 `references/sierra-notes.md`）
+- EPC WP010《Optimizing PCB Layout》，David Reusch，2014，6 页（标 [epc]，2026-10-24 读完；摘录见 `references/epc-notes.md`）
+- Cornell ECE 3400 Lecture 15《Printed Circuit Board Design》，47 页（标 [cornell]，2026-10-24 读完；入门课，只收 5 处，其余和已有条目重复）
 - jak-services PCB 规则页 https://jak-services.github.io/en/pcb-design-rules.html （2026-10-25 全文读，通用条目标 [JAK] 已并入正文；原力手环对照见 `references/jak-checklist.md`）；页面列出的标准：IPC-2221/2222/6012/A-600/7351/4101/2615/6013
 - Sierra Circuits《High-Speed PCB Design Guide》2020 二读：电源完整性、串扰、阻抗线、过孔制造（`references/hspcb-notes.md`）
 - Scherz《Practical Electronics for Inventors》第 1 版（2000）§7、§10.6–10.10、§12.5、§12.12、§14.1–14.2；Kassakian/Schlecht/Verghese《Principles of Power Electronics》（1991）§15.4、第 21、22.2、25 章（扫描 OCR）；Schlaepfer & Oskay《Open Circuits》（2023）p48–49、p228–234、p244、p268（摘录见 `references/books-pei-ppe-oc.md`）
