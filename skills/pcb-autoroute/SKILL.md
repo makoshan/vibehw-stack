@@ -1,7 +1,7 @@
 ---
 name: pcb-autoroute
 metadata:
-  version: "0.10.3"
+  version: "0.10.4"
 description: >-
   KiCad 板子"不手工布线"的可复现流水线：布局脚本 → Specctra DSN → Freerouting 家族自动布线器 → SES 回导 →
   清残线/加宽电源/铺地 → 原生 DRC → 嘉立创工艺规则复核，每一步留脚本和 JSON 证据。来源：MAKO 手表载板

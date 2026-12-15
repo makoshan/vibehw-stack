@@ -9,6 +9,8 @@
 5. **1.9.0 只在最后写 SES。** 时间到了会被杀，什么都不留。用 `-mp 50 -mt 0`（关优化）再加外层 `perl -e 'alarm N; exec @ARGV'`。
 6. **KiCad 10 的 `ImportSpecctraSES` 遇到 SES 里有 `(placement` 段会静默返回 False。** 删掉 placement 到 routes 之间的内容再导入。导入后必须跑 `ZONE_FILLER(b).Fill(b.Zones())`，否则旧铺铜和新过孔互相报 clearance / hole_clearance。
 
+Freerouting 1.9 的整层 `wire_keepout` 也可能拦住贯穿过孔。若目标是将该层用作电源平面，按上面的 DSN power 层流程；若仅某一区域须禁孔，在信号层使用 `via_keepout`。用一条必须换层的连接对照改动前后的孔数、未连数及回导 DRC。2026-11-04 载板上整层禁线后未生成新孔，结论限该版本和布线设置。
+
 证据：沙盒 /tmp/c08-abc-autoroute-test（未入库）。
 
 | 板 | 未连（旧 DSN） | 未连（v2，In1 平面） | 未连（v2 + 扇出） | 布线后 error |
