@@ -1,6 +1,6 @@
 ---
 name: vibehw-stack
-version: 0.3.23
+version: 0.3.24
 description: >-
   Mako 的硬件栈——架在 mstack 之上、专管「一个人 + 一群 AI 代理做出实物」的那一层：从零到实物的七段路、
   每一段派哪个 skill、每一段的门禁是什么，以及硬件特有的四条铁律（实物为准、agent 不碰钱、通电前断电核对、
@@ -39,7 +39,7 @@ mstack 管「在 Mako 这里怎么干活」，这层管「怎么把东西做出�
 |---|---|---|---|---|
 | ① 拆解功能并验证 | 用开发板 + 面包板把需求跑出来 | `vibe-hardware-idea`（查料）· ★`schematik`（找参考接线/模块摘要）· ★`pcb-reference`（开源真板怎么接、选什么料）· ★`fcc-teardown`（查量产竞品 FCC 内部拆机照与芯片方案）· `taobao-shopping`（买件）· `investigate`（查故障）· `embedded-ui`（上屏） | 真机上跑通，不是编译通过 | 编译过/有框图 ≠ 尺寸、功耗或结构成立 |
 | ② 制作初期 PCB | 把开发板和模块整合成一块板 | ★`pcb-design`（需求 → 原理图 → 布局 → 打板 → 首板调试，全程的设计纪律）· ★`pcb-high-speed-layout`（高速接口、叠层、时序与回流，按需）· ★`jlc-basic-parts`（选料带 C 号）→ ★`pcb-autoroute`（KiCad 跑到 DRC 0）→ ★`pcb-silkscreen`（接口反白、阵列标注和双面核对）→ `huaqiu-eda-review`（BOM/ERC/出厂闸）→ ★`jlc-order`（下单）。换工具：★`altium-mcp`（Altium 经 ssh）· `easyeda-api` / `easyeda-eprj3` / `easyeda-pro-format-skill`（嘉立创 EDA） | `ROUTING_ONLY_PASS` **加上**放行审核签字。只有前者是「线连上了」 | ERC/DRC 0 ≠ 原理对、图纸可读、阻抗达标或厂方已回签 |
-| ③ 设计外观及交互 | 定外观和人机交互 | ★`product-structure-design`（肌电手环结构：分件、卡扣、电极、表带）· ★`hardware-structure-design`（照片/实测 → 参数化零件与装配）· ★`ai-cad-pipeline`（参考图 → STEP+3MF）· `cad`（生成）· `cad-viewer`（审阅）· `step-parts`（买得到的标准件 STEP）· ★`mako-cad-fit`（按实物反馈迭代）· ★`pcb-enclosure-fit`（贴着板子的配合） | 装入路径、线束、接口路径都验过——不是只验体积不干涉 | 静态零干涉 ≠ 装得进、拔得出或减薄后强度够 |
+| ③ 设计外观及交互 | 定外观和人机交互 | ★`human-structure-design`（真人量产级分件法则与六门禁）· ★`solidworks-structure-design`（远程驱动 Windows SOLIDWORKS 原生特征建模与五件套出包）· ★`product-structure-design`（肌电手环结构：分件、卡扣、电极、表带）· ★`hardware-structure-design`（照片/实测 → 参数化零件与装配）· ★`ai-cad-pipeline`（参考图 → STEP+3MF）· `cad`（生成）· `cad-viewer`（审阅）· `step-parts`（买得到的标准件 STEP）· ★`mako-cad-fit`（按实物反馈迭代）· ★`pcb-enclosure-fit`（贴着板子的配合） | 装入路径、线束、接口路径都验过——不是只验体积不干涉 | 静态零干涉 ≠ 装得进、拔得出或减薄后强度够 |
 | ④ 制作实体并验证 | 确定所有部件的可行性 | `dfam-check`（网格可打印性）· ★`fdm-slicing`（怎么摆怎么打）→ ★`bambu-x2d-slice` / `gcode` / `bambu-labs`（自己打）或 ★`jlc-3dp`（外发树脂）· ★`panel-artwork`（面板）· `sendcutsend` / `dxf`（切割件） | 试片配合过、实装过，不是切片器没报错 | 切片无报错/提交报价 ≠ 实物合格或装得上 |
 | ⑤ 整合内外软硬件 | 组合内外，成品 | ★`pcb-photo-annotate`（实物照片标焊盘、判正反面与朝向）· ★`product-render`（板子/整机宣传渲染图）· ★`dimensional-drawing` / ★`dimensional-drawing-motion`（单页工程尺寸图与展开动效）· `handoff`（跨会话）· `codex`（第二意见）· mstack 的车道 | 四态里没有「已实现未验收」压着 | 单模块正常 ≠ 整机并发、续航或装壳实测通过 |
 | ⑥ 宣发 | 讲出去 | `paper-grade-deck` · `pptx` | 「已经是真的 / 还不是真的」两列都写，且不删 | 原型演示可用 ≠ 批量良率或合规认证 |
@@ -108,6 +108,8 @@ mstack 第 1 节的通用条目不重抄，这里只列硬件特有的：
 | | PCB/SMT 下单页面与文件 | `jlc-order` |
 | | 树脂外发 / 材料与报价 | `jlc-3dp` |
 | | 外壳贴着 PCB 的配合、测点与插头能不能够到、软板贴片件沉槽、双屏剖面卡尺装配视频与 GLB 轻量化 | `pcb-enclosure-fit` |
+| | 真人量产级分件（SLA+软胶+打孔带）、刚性限位柱旁路锁紧、内沉头自攻+贴片、止口Z避空、悬臂侧键与五件套交付 | `human-structure-design` |
+| | 远程驱动 Windows SOLIDWORKS 原生参数化特征树建模、双配置 Flex 折弯隔离与五件套（`.SLDPRT/.SLDASM/.stp/.dxf`）出包 | `solidworks-structure-design` |
 | | 手环结构（分件、卡扣、电极、表带、防水） | `product-structure-design` |
 | | 照片 / 实测 → 参数化零件；Fusion / SolidWorks 驱动；国标机械装配工程图与剖视消隐 | `hardware-structure-design` |
 | | 参考图 → STEP/3MF 流水线 | `ai-cad-pipeline` |
