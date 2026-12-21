@@ -20,6 +20,7 @@
 """
 import argparse
 import base64
+from collections import deque
 import hashlib
 import html
 import json
@@ -246,6 +247,161 @@ def bool_op(magick_bin, a, b, compose, dst):
     subprocess.run([magick_bin, str(a), str(b), '-compose', compose, '-composite', str(dst)], check=True)
 
 
+def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
+    """基于黑白游程二部图的奇偶嵌套深度（Even-Odd）构造实心板体掩模。
+
+    既能检出未闭合开口板框（外背景直灌入内导致无 depth>=1 区域），又能精确挖穿 Edge_Cuts/GKO
+    层内任意嵌套的闭合铣槽镂空（depth=0 板外背景，depth=1 板体实心，depth=2 内部铣槽挖空，depth=3 槽内岛实心）。
+    """
+    closed_pgm = tmp_dir / 'outline_closed.pgm'
+    subprocess.run([
+        magick_bin, str(m_outline_png),
+        '-colorspace', 'Gray', '-threshold', '10%',
+        '-morphology', 'Close', 'Disk:1.5',
+        '-threshold', '50%', '-depth', '8',
+        f'pgm:{closed_pgm}',
+    ], check=True)
+
+    raw = closed_pgm.read_bytes()
+    idx = 0
+    tokens = []
+    n_raw = len(raw)
+    while len(tokens) < 4 and idx < n_raw:
+        while idx < n_raw and raw[idx] in b' \t\r\n':
+            idx += 1
+        if idx < n_raw and raw[idx] == ord('#'):
+            while idx < n_raw and raw[idx] != ord('\n'):
+                idx += 1
+            continue
+        start = idx
+        while idx < n_raw and raw[idx] not in b' \t\r\n#':
+            idx += 1
+        if idx > start:
+            tokens.append(raw[start:idx])
+    if len(tokens) < 4 or tokens[0] != b'P5':
+        raise RuntimeError('无法解析板框 PGM 掩模头')
+    w, h = int(tokens[1]), int(tokens[2])
+    # 跳过 maxval 后的单个空白分隔字节
+    idx += 1
+    pixels = memoryview(raw)[idx:idx + w * h]
+    if len(pixels) != w * h:
+        raise RuntimeError(f'PGM 像素长度不符：期望 {w * h}，实际 {len(pixels)}')
+
+    # 1. 按行提取黑白交替游程（color 0 = 黑域，color 1 = 白轮廓线），四周包 1 圈虚拟黑边确保外背景连通为单一根
+    parent = []
+    run_color = []
+    rows_runs = []
+
+    def new_run(c):
+        rid = len(parent)
+        parent.append(rid)
+        run_color.append(c)
+        return rid
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    ext_seed = new_run(0)
+    run_re = re.compile(b'\x00+|[^\x00]+')
+    for y in range(h):
+        row_bytes = bytes(pixels[y * w:(y + 1) * w])
+        cur = []
+        for m in run_re.finditer(row_bytes):
+            s, e = m.start(), m.end()
+            c = 0 if row_bytes[s] == 0 else 1
+            rid = new_run(c)
+            if c == 0 and (y == 0 or y == h - 1 or s == 0 or e == w):
+                union(rid, ext_seed)
+            cur.append((s, e, c, rid))
+        rows_runs.append(cur)
+
+    # 2. 合并上下相邻行同色重叠游程（4-连通），同时记录异色水平/垂直相邻关系
+    raw_bw_edges = []
+    for y in range(h):
+        cur = rows_runs[y]
+        for i in range(len(cur) - 1):
+            # 同一行黑白必交替相邻
+            _, _, c1, r1 = cur[i]
+            _, _, c2, r2 = cur[i + 1]
+            if c1 != c2:
+                raw_bw_edges.append((r1, r2) if c1 == 0 else (r2, r1))
+        if y == 0:
+            continue
+        prev = rows_runs[y - 1]
+        i = j = 0
+        while i < len(prev) and j < len(cur):
+            s1, e1, c1, r1 = prev[i]
+            s2, e2, c2, r2 = cur[j]
+            if max(s1, s2) < min(e1, e2):
+                if c1 == c2:
+                    union(r1, r2)
+                else:
+                    raw_bw_edges.append((r1, r2) if c1 == 0 else (r2, r1))
+            if e1 <= e2:
+                i += 1
+            else:
+                j += 1
+
+    # 3. 构造压缩后的黑色区域 ↔ 白色轮廓组件二部图，从外背景根做 0-1/二部 BFS 计算黑色区域奇偶嵌套深度
+    b_to_w = {}
+    w_to_b = {}
+    for br, wr in raw_bw_edges:
+        rb, rw = find(br), find(wr)
+        b_to_w.setdefault(rb, set()).add(rw)
+        w_to_b.setdefault(rw, set()).add(rb)
+
+    ext_root = find(ext_seed)
+    black_depth = {ext_root: 0}
+    visited_white = set()
+    q = deque([ext_root])
+    while q:
+        b_cur = q.popleft()
+        d_cur = black_depth[b_cur]
+        for w_comp in b_to_w.get(b_cur, ()):
+            if w_comp in visited_white:
+                continue
+            visited_white.add(w_comp)
+            for b_nxt in w_to_b.get(w_comp, ()):
+                if b_nxt not in black_depth:
+                    black_depth[b_nxt] = d_cur + 1
+                    q.append(b_nxt)
+
+    # 实心判定：奇深度黑域（depth % 2 == 1）为板体，偶深度黑域（0=板外，2=内部闭合铣槽挖空）为空；
+    # 白色轮廓线只要毗邻任一奇深度板体即归入板体边缘。
+    solid_roots = {rb for rb, d in black_depth.items() if d % 2 == 1}
+    for rw, b_set in w_to_b.items():
+        if any(rb in solid_roots for rb in b_set):
+            solid_roots.add(rw)
+
+    out_buf = bytearray(w * h)
+    solid_px = 0
+    white_Span = b'\xff' * w
+    for y, cur in enumerate(rows_runs):
+        base_off = y * w
+        for s, e, _, rid in cur:
+            if find(rid) in solid_roots:
+                span = e - s
+                out_buf[base_off + s:base_off + e] = white_Span[:span]
+                solid_px += span
+
+    body_pgm = tmp_dir / 'body_evenodd.pgm'
+    header = f'P5\n{w} {h}\n255\n'.encode('ascii')
+    body_pgm.write_bytes(header + bytes(out_buf))
+    subprocess.run([magick_bin, str(body_pgm), str(m_body_png)], check=True)
+    return solid_px / float(w * h)
+
+
 def render_side(magick_bin, w, h, theme, pad_hex, masks, flip_x, out_png, tmp_dir, tag):
     """按物理叠层合成单面视图：网格底 -> 板材底色 -> 盖油暗铜 -> 无铜开窗 -> 露金焊盘 -> 丝印(扣开窗) -> 补强高亮 -> 板框线。"""
     m_solid = masks['solid']
@@ -445,26 +601,14 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
             p.write_bytes(raw)
             staged[name] = p
 
-        # 1. 板框光栅化 + 边界泛洪填充校验闭合性
+        # 1. 板框光栅化 + 奇偶嵌套深度填充（同时校验外框闭合性与保留内部闭合铣槽挖空）
         m_outline = tmp / 'm_outline.png'
         raster_gerber(gerbv_bin, [staged[n] for n in vis['outline']], m_outline, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
         im_w, im_h = img_size(magick_bin, m_outline)
 
         m_body = tmp / 'm_body.png'
-        # 轻度闭运算消除亚微米端点舍入缝（如 30nm D02 抬笔），而真缺边开口（>0.3mm）仍会漏水检出
-        subprocess.run([
-            magick_bin, str(m_outline),
-            '-threshold', '10%', '-morphology', 'Close', 'Disk:1.5',
-            '-bordercolor', 'black', '-border', '2',
-            '-fill', '#ff00ff', '-draw', 'color 0,0 floodfill',
-            '-shave', '2x2',
-            '-fill', 'white', '-opaque', 'black',
-            '-fill', 'black', '-opaque', '#ff00ff',
-            str(m_body),
-        ], check=True)
-
         outline_ratio = img_mean(magick_bin, m_outline)
-        body_ratio = img_mean(magick_bin, m_body)
+        body_ratio = build_even_odd_body_mask(magick_bin, m_outline, m_body, tmp)
         # 闭合板框填充后的实心面积必定显著大于轮廓细线面积
         if body_ratio < max(0.03, outline_ratio * 2.2):
             return 1, {

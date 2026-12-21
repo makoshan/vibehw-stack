@@ -438,11 +438,22 @@ def refs_check(bom, cpl):
 
 # ---------------------------------------------------------------- 汇总
 
+def is_supported_fab_file(name, data):
+    """判定压缩包条目是否为有效 Excellon 钻孔或 RS-274X/X2 光绘文件（含嘉立创 .GTSL/.GBSL 补强层）。"""
+    base = name.rsplit('/', 1)[-1]
+    low = base.lower()
+    ext = low.rsplit('.', 1)[-1] if '.' in low else ''
+    text = text_of(data)
+    if is_excellon(name, text):
+        return True
+    if (GERBER_EXT.search(low) or ext in ('gtsl', 'gbsl')) and re.search(r'%FS|%MO|D0?[123]\*', text):
+        return True
+    return False
+
+
 def check_zip_hygiene(files, is_zip=False):
-    """检查上传嘉立创压缩包的目录层级与混入杂项；返回问题列表。"""
+    """正向白名单检查上传嘉立创压缩包的目录层级与混入杂项；任何非有效光绘/钻孔文件一律检出。"""
     jlc_native_meta = {'pcb下单必读.txt', 'flyingprobetesting.json', 'jlcpcb.json'}
-    bad_doc_ext = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.step', '.stp',
-                   '.glb', '.stl', '.3mf', '.kicad_pcb', '.kicad_sch', '.kicad_pro', '.md', '.png', '.jpg', '.svg'}
     issues = []
     nested = [n for n in files if '/' in n.strip('/')]
     if is_zip and nested:
@@ -453,13 +464,12 @@ def check_zip_hygiene(files, is_zip=False):
         low = base.lower()
         if low in jlc_native_meta or low.endswith('.gbrjob'):
             continue
-        ext = ('.' + low.rsplit('.', 1)[-1]) if '.' in low else ''
-        if ext in bad_doc_ext or (ext == '.txt' and not is_excellon(name, text_of(files[name]))):
+        if not is_supported_fab_file(name, files[name]):
             extra_docs.append(base)
         if is_zip and not base.isascii():
             non_ascii.append(base)
     if is_zip and extra_docs:
-        issues.append(f'压缩包混入非 Gerber/钻孔文件（{", ".join(extra_docs[:5])}），易触发嘉立创转 Gerber 失败并丢失 SMT/在线预览，公差说明请填下单页工程备注')
+        issues.append(f'压缩包混入非 Gerber/钻孔文件（{", ".join(extra_docs[:5])}），易触发嘉立创转 Gerber 失败并丢失 SMT/在线预览，请移出 pos/bom/json/pdf/txt 等非制板文件')
     if is_zip and non_ascii:
         issues.append(f'压缩包含非 ASCII 文件名（{", ".join(non_ascii[:5])}），建议改为纯英文 ASCII 文件名防平台解析乱码')
     return issues

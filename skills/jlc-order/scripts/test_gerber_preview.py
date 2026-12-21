@@ -30,6 +30,17 @@ def closed_box_outline(x0, y0, x1, y1):
             f'X{um(x0)}Y{um(y0)}D01*\nM02*\n')
 
 
+def outline_with_cutout(x0, y0, x1, y1, cx0, cy0, cx1, cy1):
+    """外板框 + Edge_Cuts 内部闭合铣槽挖空窗（无 Excellon 钻孔）。"""
+    return (HEAD + '%ADD10C,0.0800*%\nD10*\n'
+            f'X{um(x0)}Y{um(y0)}D02*\nX{um(x1)}Y{um(y0)}D01*\n'
+            f'X{um(x1)}Y{um(y1)}D01*\nX{um(x0)}Y{um(y1)}D01*\n'
+            f'X{um(x0)}Y{um(y0)}D01*\n'
+            f'X{um(cx0)}Y{um(cy0)}D02*\nX{um(cx1)}Y{um(cy0)}D01*\n'
+            f'X{um(cx1)}Y{um(cy1)}D01*\nX{um(cx0)}Y{um(cy1)}D01*\n'
+            f'X{um(cx0)}Y{um(cy0)}D01*\nM02*\n')
+
+
 def open_u_outline(x0, y0, x1, y1):
     """故意漏掉右边闭合线的三边开口坏板框。"""
     return (HEAD + '%ADD10C,0.0800*%\nD10*\n'
@@ -99,34 +110,46 @@ def main():
         magick_bin = GP.find_bin('magick') or GP.find_bin('convert')
         colors = int(subprocess.check_output([magick_bin, str(out_png), '-format', '%k', 'info:'], text=True).strip())
         assert colors >= 12, f'渲染颜色数异常偏少：{colors}'
-        print('通过 1/4：正例 FPC 双面+补强+钻孔实物仿真渲染')
+        print('通过 1/5：正例 FPC 双面+补强+钻孔实物仿真渲染')
 
         # 2. 反例 A：缺板框层必须拒绝（退出 1）
         no_edge_zip = write_zip(t / 'no_edge.zip', make_fpc_fixture(outline_body=''))
         code_ne, info_ne = GP.generate_preview(no_edge_zip, t / 'ne.png')
         assert code_ne == 1 and any('板框' in p for p in info_ne['problems']), info_ne
         assert not (t / 'ne.png').exists()
-        print('通过 2/4：必败反例 A（缺板框阻断）')
+        print('通过 2/5：必败反例 A（缺板框阻断）')
 
         # 3. 反例 B：三边未闭合板框必须被泛洪漏水拦截（退出 1）
         open_zip = write_zip(t / 'open_edge.zip', make_fpc_fixture(outline_body=open_u_outline(0, 0, 30, 12)))
         code_op, info_op = GP.generate_preview(open_zip, t / 'op.png')
         assert code_op == 1 and any('未闭合' in p for p in info_op['problems']), info_op
         assert not (t / 'op.png').exists()
-        print('通过 3/4：必败反例 B（未闭合开口板框阻断）')
+        print('通过 3/5：必败反例 B（未闭合开口板框阻断）')
 
-        # 4. 反例 C：混入 PDF 与子目录在 --strict-zip 下必须退出 1，默认模式出图并记录 zip_hygiene
+        # 4. 反例 C：混入 PDF/bom.json/pos 与子目录在 --strict-zip 下必须退出 1，默认模式出图并记录 zip_hygiene
         mixed_zip = write_zip(
             t / 'mixed.zip',
-            make_fpc_fixture(files_extra={'01_DIM.pdf': b'%PDF-1.4'}, nest_prefix='sub/'),
+            make_fpc_fixture(files_extra={'01_DIM.pdf': b'%PDF-1.4', 'bom.json': b'{}', 'top.pos': b'Ref,X,Y\n'}, nest_prefix='sub/'),
         )
         code_strict = GP.main([str(mixed_zip), '--out', str(t / 'strict.png'), '--strict-zip'])
         assert code_strict == 1 and not (t / 'strict.png').exists()
         code_warn, info_warn = GP.generate_preview(mixed_zip, t / 'warn.png', strict_zip=False)
         assert code_warn == 0 and len(info_warn['zip_hygiene']) == 2 and (t / 'warn.png').is_file(), info_warn
-        print('通过 4/4：必败反例 C（--strict-zip 拦截子目录与 PDF 混包）')
+        print('通过 4/5：必败反例 C（--strict-zip 拦截子目录与 PDF/json/pos 混包）')
 
-    print('4/4 全部通过')
+        # 5. 正反对照 D：Edge_Cuts 内部闭合铣槽挖空（12×6 mm 占 30×12 mm 板的 20%）必须真实挖穿而非被填成实心基材
+        cutout_zip = write_zip(
+            t / 'cutout.zip',
+            make_fpc_fixture(outline_body=outline_with_cutout(0, 0, 30, 12, 9, 3, 21, 9)),
+        )
+        code_cut, info_cut = GP.generate_preview(cutout_zip, t / 'cutout.png', strict_zip=True)
+        assert code_cut == 0, info_cut
+        # 挖去 20% 内窗后，实心面积比必须显著小于无内窗基线（下降约 18%–22%）
+        drop_ratio = (meta['body_area_ratio'] - info_cut['body_area_ratio']) / meta['body_area_ratio']
+        assert 0.14 <= drop_ratio <= 0.26, (meta['body_area_ratio'], info_cut['body_area_ratio'], drop_ratio)
+        print(f'通过 5/5：Edge_Cuts 内部闭合铣槽挖空保留（实心比 {meta["body_area_ratio"]:.4f} → {info_cut["body_area_ratio"]:.4f}，挖除 {drop_ratio:.1%}）')
+
+    print('5/5 全部通过')
     return 0
 
 

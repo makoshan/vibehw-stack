@@ -380,6 +380,17 @@ def zip_hygiene_gate(t):
     assert quiet(F.main, [str(dirty_zip)]) == 0
     assert quiet(F.main, [str(dirty_zip), '--strict-zip']) == 1
 
+    # 正向白名单验证：混入 bom.json、placement.pos 或未知二进制杂项在 --strict-zip 下必须被拦截
+    pos_bom_zip = t / 'pos_bom.zip'
+    with zipfile.ZipFile(pos_bom_zip, 'w') as zf:
+        for p in sorted(d.iterdir()):
+            zf.write(p, p.name)
+        zf.writestr('bom.json', '{"items":[]}')
+        zf.writestr('board-top.pos', 'Ref,Val,Package,PosX,PosY,Rot,Side\n')
+    fpb = F.facts(pos_bom_zip, strict_zip=True)
+    assert any('bom.json' in p and 'board-top.pos' in p for p in fpb['problems']), fpb
+    assert quiet(F.main, [str(pos_bom_zip), '--strict-zip']) == 1
+
 
 def main():
     passed = 0
