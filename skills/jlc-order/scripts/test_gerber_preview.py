@@ -333,9 +333,20 @@ def main():
         )
         code_bd, info_bd = GP.generate_preview(bad_dwell_zip, t / 'bd.png', strict_zip=True)
         assert code_bd == 1 and any('G04' in p for p in info_bd['problems']), (code_bd, info_bd)
-        print('通过 14/14：Excellon G04X# 延时参数无几何副作用与非法 G04 阻断')
+        print('通过 14/15：Excellon G04X# 延时参数无几何副作用与非法 G04 阻断')
 
-    print('14/14 全部通过')
+        # 15. 正例 N：Excellon G02/G03 跨行前置给定 I/J 圆心偏移（G02I4.0J0.0 后跟 X9.0Y7.0）必须保留并精确生成同圆弧刀路
+        split_ij_drl = 'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG00X5.0Y3.0\nM15\nG02I4.0J0.0\nX9.0Y7.0\nM16\nG05\nM30\n'
+        inline_ij_drl = 'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG00X5.0Y3.0\nM15\nG02X9.0Y7.0I4.0J0.0\nM16\nG05\nM30\n'
+        h_split, p_split = GP.parse_excellon_toolpaths(split_ij_drl, 'split_ij.drl')
+        h_inline, p_inline = GP.parse_excellon_toolpaths(inline_ij_drl, 'inline_ij.drl')
+        assert not p_split and not p_inline and h_split == h_inline, (h_split, p_split, h_inline, p_inline)
+        split_zip = write_zip(t / 'split_ij.zip', make_fpc_fixture(files_extra={'demo.drl': split_ij_drl.encode('ascii')}))
+        code_sj, info_sj = GP.generate_preview(split_zip, t / 'split_ij.png', strict_zip=True)
+        assert code_sj == 0, info_sj
+        print('通过 15/15：Excellon 跨行前置 G02I#J# 圆心偏移保留与单行写法等价性验证')
+
+    print('15/15 全部通过')
     return 0
 
 

@@ -116,7 +116,9 @@ def parse_excellon_toolpaths(text, name):
     saw_m15 = False
     interp = 'drill'
     arc_rad = None
-    header = True
+    pending_i = None
+    pending_j = None
+    header = False
 
     def num(s):
         neg = s.startswith('-')
@@ -183,6 +185,9 @@ def parse_excellon_toolpaths(text, name):
             continue
 
         if u == 'G05':
+            if pending_i is not None or pending_j is not None:
+                problems.append(f'{name}: 悬空的圆心偏移 I/J 未跟随圆弧终点即切回 G05')
+                pending_i = pending_j = None
             routing = False
             plunged = False
             interp = 'drill'
@@ -195,6 +200,9 @@ def parse_excellon_toolpaths(text, name):
                 interp = 'G01'
             continue
         if u in ('M16', 'M17'):
+            if pending_i is not None or pending_j is not None:
+                problems.append(f'{name}: 悬空的圆心偏移 I/J 未跟随圆弧终点即抬刀 {u}')
+                pending_i = pending_j = None
             plunged = False
             continue
         if re.fullmatch(r'M0*47(?:,.*)?', u):
@@ -287,8 +295,7 @@ def parse_excellon_toolpaths(text, name):
 
         leftover = re.sub(r'[XYIJA][+-]?[\d.]+|\s+', '', body)
         if leftover:
-            if not header:
-                problems.append(f'{name}: 未识别的 Excellon 指令 {u}，拒绝生成可能失真的预览掩模')
+            problems.append(f'{name}: 未识别的 Excellon 指令 {u}，拒绝生成可能失真的预览掩模')
             continue
 
         pairs = re.findall(r'([XYIJA])([+-]?[\d.]+)', body)
@@ -296,15 +303,26 @@ def parse_excellon_toolpaths(text, name):
             problems.append(f'{name}: 同一行含重复坐标轴参数 {u}')
             continue
         c = dict(pairs)
-        if ('I' in c or 'J' in c) and not (routing and interp in ('G02', 'G03')):
-            problems.append(f'{name}: 非圆弧铣槽指令不可携带圆心偏移 I/J（{u}）')
+        if ('I' in c or 'J' in c) and not routing:
+            problems.append(f'{name}: 钻孔模式不可携带圆心偏移 I/J（{u}）')
             continue
+        if 'I' in c:
+            pending_i = num(c['I'])
+        if 'J' in c:
+            pending_j = num(c['J'])
         if 'A' in c:
             if not routing:
                 problems.append(f'{name}: 钻孔模式不支持圆弧半径参数 A（{u}）')
                 continue
             arc_rad = abs(num(c['A']))
+            if 'I' not in c and 'J' not in c:
+                pending_i = pending_j = None
         if 'X' not in c and 'Y' not in c:
+            continue
+
+        if (pending_i is not None or pending_j is not None) and interp not in ('G02', 'G03'):
+            problems.append(f'{name}: 非圆弧铣槽指令 {interp} 不可携带圆心偏移 I/J（{u}）')
+            pending_i = pending_j = None
             continue
 
         if incremental:
@@ -338,9 +356,10 @@ def parse_excellon_toolpaths(text, name):
             holes.append({'dia': dia, 'x': x, 'y': y, 'x2': nx, 'y2': ny, 'slot': True, 'pts': [(x, y), (nx, ny)]})
         else:
             cw = (interp == 'G02')
-            if 'I' in c or 'J' in c:
-                cx = x + (num(c['I']) if 'I' in c else 0.0)
-                cy = y + (num(c['J']) if 'J' in c else 0.0)
+            if pending_i is not None or pending_j is not None:
+                cx = x + (pending_i if pending_i is not None else 0.0)
+                cy = y + (pending_j if pending_j is not None else 0.0)
+                pending_i = pending_j = None
                 r0 = math.hypot(x - cx, y - cy)
                 r1 = math.hypot(nx - cx, ny - cy)
                 if r0 < 1e-6 or abs(r0 - r1) > max(0.05, r0 * 0.05):
