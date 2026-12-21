@@ -1,7 +1,7 @@
 ---
 name: product-structure-design
 metadata:
-  version: 0.4.1
+  version: 0.4.2
 description: 做或评审产品结构（外壳、分件、卡扣、螺丝柱、防水、电极接触、表带、带根弯折、软板折返、3D 总装、佩戴贴合仿真、公差、3D 打印到开模）时使用，尤其是 Mako 的肌电（EMG）手环：从需求和尺寸链到可交付复刻的结构图和验证清单。
 ---
 
