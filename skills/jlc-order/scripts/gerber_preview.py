@@ -118,7 +118,13 @@ def parse_excellon_toolpaths(text, name):
     arc_rad = None
     pending_i = None
     pending_j = None
-    header = False
+    raw_up_lines = [ln.strip().upper() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(';')]
+    has_m48 = 'M48' in raw_up_lines[:40]
+    has_hdr_end = any(ln in ('%', 'M95') for ln in raw_up_lines)
+    if has_m48 and not has_hdr_end:
+        return [], [f'{name}: 含 M48 头声明但缺少 % 或 M95 头结束符']
+    header = has_m48 or has_hdr_end
+    ended_by = None
 
     def num(s):
         neg = s.startswith('-')
@@ -143,6 +149,11 @@ def parse_excellon_toolpaths(text, name):
                 int_dec = (int(mf.group(1)), int(mf.group(2)))
             continue
         u = s.upper()
+        if ended_by is not None:
+            if u in ('%', 'M30', 'M00'):
+                continue
+            problems.append(f'{name}: 结束指令 {ended_by} 之后仍存在指令 {u}（疑似 Format 1 中途停机 M00），拒绝截断丢孔')
+            break
         m = re.match(r'(METRIC|INCH)(?:,(LZ|TZ))?(?:,(0*)\.(0*))?', u)
         if m:
             unit = 25.4 if m.group(1) == 'INCH' else 1.0
@@ -157,7 +168,11 @@ def parse_excellon_toolpaths(text, name):
             header = False
             continue
         if u in ('M30', 'M00'):
-            break
+            if pending_i is not None or pending_j is not None:
+                problems.append(f'{name}: 悬空的圆心偏移 I/J 未跟随圆弧终点即结束 {u}')
+                pending_i = pending_j = None
+            ended_by = u
+            continue
         if u == 'M71':
             unit = 1.0
             continue
@@ -181,7 +196,10 @@ def parse_excellon_toolpaths(text, name):
         if m:
             cur = m.group(1) if m.group(1) != '0' else None
             continue
-        if header and re.fullmatch(r'(?:FMAT,[12]|VER,\d+|DETECT,(?:ON|OFF)|ATC,(?:ON|OFF))', u):
+        if header and re.fullmatch(r'FMAT,1', u):
+            problems.append(f'{name}: 不支持旧版 Excellon Format 1（FMAT,1），请导出 Format 2 钻孔文件')
+            continue
+        if header and re.fullmatch(r'(?:FMAT,2|VER,\d+|DETECT,(?:ON|OFF)|ATC,(?:ON|OFF))', u):
             continue
 
         if u == 'G05':
@@ -567,13 +585,17 @@ def classify_visual_layers(files, copper_layers=None):
                 if pol == 'negative':
                     layers['drill_problems'].append(f'{name}: 板框层不支持 TF.FilePolarity,Negative')
                     continue
+                cleaned_o = re.sub(r'(?m)^\s*G0?4\b[^*]*\*', '', text)
+                if re.search(r'%SR(?:X(?!1Y1\*)[\d]+|Y(?!1\*)[\d]+)|%AB\d+', cleaned_o):
+                    layers['drill_problems'].append(f'{name}: 板框层含 %SR/%AB 阶梯重复或块孔径，外接包络无法静态展开')
+                    continue
                 layers['outline'].append(name)
                 continue
             if role[0] == 'paste':
                 continue
 
         # 阻焊 / 覆盖膜开窗
-        if fn.startswith('soldermask'):
+        if fn.startswith('soldermask') and (',bot' in fn or ',top' in fn):
             layers['bot_mask' if ',bot' in fn else 'top_mask'].append(name)
             continue
         if ext == 'gts' or re.search(r'(^|[-_.])f[._]mask$|topsoldermask', stem):
@@ -584,7 +606,7 @@ def classify_visual_layers(files, copper_layers=None):
             continue
 
         # 丝印
-        if fn.startswith('legend'):
+        if fn.startswith('legend') and (',bot' in fn or ',top' in fn):
             layers['bot_silk' if ',bot' in fn else 'top_silk'].append(name)
             continue
         if ext == 'gto' or re.search(r'(^|[-_.])f[._]silk|topsilkscreen', stem):

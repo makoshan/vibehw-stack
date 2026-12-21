@@ -344,9 +344,20 @@ def main():
         split_zip = write_zip(t / 'split_ij.zip', make_fpc_fixture(files_extra={'demo.drl': split_ij_drl.encode('ascii')}))
         code_sj, info_sj = GP.generate_preview(split_zip, t / 'split_ij.png', strict_zip=True)
         assert code_sj == 0, info_sj
-        print('通过 15/15：Excellon 跨行前置 G02I#J# 圆心偏移保留与单行写法等价性验证')
+        print('通过 15/16：Excellon 跨行前置 G02I#J# 圆心偏移保留与单行写法等价性验证')
 
-    print('15/15 全部通过')
+        # 16. 反例 O：旧版 Excellon Format 1（FMAT,1）或 M00/M30 之后继续出现孔位指令（Format 1 中途停机 M00）必须阻断防静默丢孔
+        for f1_tag, f1_drl in [
+            ('fmat1_m00', b'M48\nFMAT,1\nMETRIC\nT1C1.000\n%\nT1\nX10.0Y6.0\nM00\nX20.0Y6.0\nM30\n'),
+            ('mid_m00_trailing', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nX10.0Y6.0\nM00\nX20.0Y6.0\nM30\n'),
+        ]:
+            f1z = write_zip(t / f'{f1_tag}.zip', make_fpc_fixture(files_extra={'demo.drl': f1_drl}))
+            code_f1, info_f1 = GP.generate_preview(f1z, t / f'{f1_tag}.png', strict_zip=True)
+            assert code_f1 == 1 and info_f1['problems'], (f1_tag, code_f1, info_f1)
+            assert not (t / f'{f1_tag}.png').exists()
+        print('通过 16/16：Excellon FMAT,1 与 M00/M30 后续孔位截断隐患显式阻断')
+
+    print('16/16 全部通过')
     return 0
 
 
