@@ -24,6 +24,7 @@ from collections import deque
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -95,6 +96,261 @@ def find_bin(name):
         if p:
             return p
     return None
+
+
+def parse_excellon_toolpaths(text, name):
+    """无损解析 Excellon 钻孔与铣槽完整刀路（含单孔、R 重复孔、G85 槽孔、M15..M16 多段折线与 G02/G03 圆弧铣槽）。
+
+    返回: (holes, problems)
+      hole 为 dict(dia, x, y, slot, pts=[...])；多段/圆弧铣槽完整保留全部折点 pts，
+      遇到缺少半径/圆心的圆弧或半径补偿等无法无损还原的指令时写入 problems 阻断报错。
+    """
+    unit, int_dec, zeros = 1.0, None, None
+    tools, cur = {}, None
+    holes, problems = [], []
+    x = y = 0.0
+    ox = oy = 0.0
+    incremental = False
+    routing = False
+    plunged = False
+    saw_m15 = False
+    interp = 'drill'
+    arc_rad = None
+    header = True
+
+    def num(s):
+        neg = s.startswith('-')
+        s = s.lstrip('+-')
+        if '.' in s:
+            v = float(s)
+        else:
+            i, d = int_dec or ((2, 4) if unit != 1.0 else (3, 3))
+            if zeros == 'LZ':
+                s = s.ljust(i + d, '0')
+            v = int(s) / 10 ** d if s else 0.0
+        return (-v if neg else v) * unit
+
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith(';'):
+            u_c = s.upper().replace(' ', '')
+            mf = re.search(r';FILE_FORMAT=(\d+):(\d+)', u_c)
+            if mf and int_dec is None:
+                int_dec = (int(mf.group(1)), int(mf.group(2)))
+            continue
+        u = s.upper()
+        m = re.match(r'(METRIC|INCH)(?:,(LZ|TZ))?(?:,(0*)\.(0*))?', u)
+        if m:
+            unit = 25.4 if m.group(1) == 'INCH' else 1.0
+            zeros = m.group(2) or zeros
+            if m.group(3) is not None:
+                int_dec = (len(m.group(3)), len(m.group(4)))
+            continue
+        if u == 'M71':
+            unit = 1.0
+            continue
+        if u == 'M72':
+            unit = 25.4
+            continue
+        if u in ('ICI,ON', 'G91'):
+            incremental = True
+            continue
+        if u in ('ICI,OFF', 'G90'):
+            incremental = False
+            continue
+        if u in ('%', 'M95'):
+            header = False
+            continue
+        if u in ('M30', 'M00'):
+            break
+
+        m = re.match(r'T0*(\d+)((?:[FSBHZ][\d.]+)*)C([\d.]+)', u)
+        if m:
+            tools[m.group(1)] = float(m.group(3)) * unit
+            if not header:
+                cur = m.group(1)
+            continue
+        m = re.fullmatch(r'T0*(\d+)', u)
+        if m:
+            cur = m.group(1) if m.group(1) != '0' else None
+            continue
+
+        if u == 'G05':
+            routing = False
+            plunged = False
+            interp = 'drill'
+            continue
+        if u == 'M15':
+            saw_m15 = True
+            routing = True
+            plunged = True
+            if interp in ('drill', 'G00'):
+                interp = 'G01'
+            continue
+        if u in ('M16', 'M17'):
+            plunged = False
+            continue
+
+        g93 = re.match(r'G9[23](.*)', u)
+        if g93:
+            c93 = dict(re.findall(r'([XY])([+-]?[\d.]+)', g93.group(1)))
+            ox = num(c93['X']) if 'X' in c93 else 0.0
+            oy = num(c93['Y']) if 'Y' in c93 else 0.0
+            continue
+
+        rep = re.match(r'R0*(\d+)(.*)$', u)
+        if rep:
+            cnt = int(rep.group(1))
+            rc = dict(re.findall(r'([XY])([+-]?[\d.]+)', rep.group(2)))
+            if routing or not rc:
+                problems.append(f'{name}: 不支持的铣槽或无偏移重复指令 {u}')
+                continue
+            if cur and cur not in tools:
+                problems.append(f'{name}: 使用了未定义刀具 T{cur}')
+                continue
+            dx = num(rc['X']) if 'X' in rc else 0.0
+            dy = num(rc['Y']) if 'Y' in rc else 0.0
+            dia = tools.get(cur, 0.0) if cur else 0.0
+            for _ in range(cnt):
+                x += dx
+                y += dy
+                if dia > 0:
+                    holes.append({'dia': dia, 'x': x, 'y': y, 'slot': False})
+            continue
+
+        g85 = re.match(r'(.*?)G85(.*)', u)
+        if g85:
+            c1 = dict(re.findall(r'([XY])([+-]?[\d.]+)', g85.group(1)))
+            c2 = dict(re.findall(r'([XY])([+-]?[\d.]+)', g85.group(2)))
+            if incremental:
+                x1 = x + (num(c1['X']) if 'X' in c1 else 0.0)
+                y1 = y + (num(c1['Y']) if 'Y' in c1 else 0.0)
+                x2 = x1 + (num(c2['X']) if 'X' in c2 else 0.0)
+                y2 = y1 + (num(c2['Y']) if 'Y' in c2 else 0.0)
+            else:
+                x1 = (ox + num(c1['X'])) if 'X' in c1 else x
+                y1 = (oy + num(c1['Y'])) if 'Y' in c1 else y
+                x2 = (ox + num(c2['X'])) if 'X' in c2 else x1
+                y2 = (oy + num(c2['Y'])) if 'Y' in c2 else y1
+            if cur:
+                if cur not in tools:
+                    problems.append(f'{name}: 使用了未定义刀具 T{cur}')
+                else:
+                    holes.append({'dia': tools[cur], 'x': x1, 'y': y1, 'x2': x2, 'y2': y2, 'slot': True, 'pts': [(x1, y1), (x2, y2)]})
+            x, y = x2, y2
+            continue
+
+        body = u
+        while True:
+            gm = re.match(r'G0*(\d+)(.*)', body)
+            if not gm:
+                break
+            gcode = int(gm.group(1))
+            body = gm.group(2)
+            if gcode == 0:
+                routing = True
+                plunged = False
+                interp = 'G00'
+            elif gcode in (1, 2, 3):
+                routing = True
+                interp = f'G0{gcode}'
+            elif gcode == 5:
+                routing = False
+                plunged = False
+                interp = 'drill'
+            elif gcode == 90:
+                incremental = False
+            elif gcode == 91:
+                incremental = True
+            elif gcode in (41, 42):
+                problems.append(f'{name}: 不支持刀具半径补偿 G{gcode}，无法无损生成仿真掩模')
+
+        c = dict(re.findall(r'([XYIJA])([+-]?[\d.]+)', body))
+        if 'A' in c:
+            arc_rad = abs(num(c['A']))
+        if 'X' not in c and 'Y' not in c:
+            continue
+
+        if incremental:
+            nx = x + (num(c['X']) if 'X' in c else 0.0)
+            ny = y + (num(c['Y']) if 'Y' in c else 0.0)
+        else:
+            nx = (ox + num(c['X'])) if 'X' in c else x
+            ny = (oy + num(c['Y'])) if 'Y' in c else y
+
+        if not routing:
+            if cur:
+                if cur not in tools:
+                    problems.append(f'{name}: 使用了未定义刀具 T{cur}')
+                else:
+                    holes.append({'dia': tools[cur], 'x': nx, 'y': ny, 'slot': False})
+            x, y = nx, ny
+            continue
+
+        is_cutting = (interp in ('G01', 'G02', 'G03')) and (plunged or not saw_m15)
+        if not is_cutting:
+            x, y = nx, ny
+            continue
+
+        if not cur or cur not in tools:
+            problems.append(f'{name}: 铣槽刀路缺少有效刀具定义（T{cur or "?"}）')
+            x, y = nx, ny
+            continue
+        dia = tools[cur]
+
+        if interp == 'G01':
+            holes.append({'dia': dia, 'x': x, 'y': y, 'x2': nx, 'y2': ny, 'slot': True, 'pts': [(x, y), (nx, ny)]})
+        else:
+            cw = (interp == 'G02')
+            if 'I' in c or 'J' in c:
+                cx = x + (num(c['I']) if 'I' in c else 0.0)
+                cy = y + (num(c['J']) if 'J' in c else 0.0)
+                r0 = math.hypot(x - cx, y - cy)
+                r1 = math.hypot(nx - cx, ny - cy)
+                if r0 < 1e-6 or abs(r0 - r1) > max(0.05, r0 * 0.05):
+                    problems.append(f'{name}: 圆弧铣槽 {interp} 圆心半径不一致（{r0:.3f} vs {r1:.3f} mm）')
+                    x, y = nx, ny
+                    continue
+            elif arc_rad is not None and arc_rad > 1e-6:
+                chord = math.hypot(nx - x, ny - y)
+                if chord < 1e-6 or chord > 2.0 * arc_rad + 1e-3:
+                    problems.append(f'{name}: 圆弧铣槽 {interp} 弦长 {chord:.3f} mm 与半径 A={arc_rad:.3f} mm 不匹配')
+                    x, y = nx, ny
+                    continue
+                mx, my = 0.5 * (x + nx), 0.5 * (y + ny)
+                half_c = 0.5 * chord
+                h_dist = math.sqrt(max(0.0, arc_rad * arc_rad - half_c * half_c))
+                ux, uy = (nx - x) / chord, (ny - y) / chord
+                if cw:
+                    cx, cy = mx + h_dist * uy, my - h_dist * ux
+                else:
+                    cx, cy = mx - h_dist * uy, my + h_dist * ux
+            else:
+                problems.append(f'{name}: 圆弧铣槽 {interp} 缺少圆心偏移 I/J 或半径 A')
+                x, y = nx, ny
+                continue
+
+            r_arc = math.hypot(x - cx, y - cy)
+            a0 = math.atan2(y - cy, x - cx)
+            a1 = math.atan2(ny - cy, nx - cx)
+            if math.hypot(nx - x, ny - y) < 1e-6:
+                sweep = 2.0 * math.pi
+            elif cw:
+                sweep = (a0 - a1) % (2.0 * math.pi)
+            else:
+                sweep = (a1 - a0) % (2.0 * math.pi)
+            n_seg = max(16, int(math.ceil(sweep / 0.05)))
+            pts = [(x, y)]
+            for k_seg in range(1, n_seg):
+                ang = (a0 - sweep * k_seg / n_seg) if cw else (a0 + sweep * k_seg / n_seg)
+                pts.append((cx + r_arc * math.cos(ang), cy + r_arc * math.sin(ang)))
+            pts.append((nx, ny))
+            holes.append({'dia': dia, 'x': x, 'y': y, 'x2': nx, 'y2': ny, 'slot': True, 'pts': pts})
+        x, y = nx, ny
+
+    return holes, problems
 
 
 def parse_drill_span(name, text, copper_layers):
@@ -204,7 +460,10 @@ def classify_visual_layers(files, copper_layers=None):
             if span_err:
                 layers['drill_problems'].append(span_err)
                 continue
-            hs, _ = F.excellon(text, name)
+            hs, drl_probs = parse_excellon_toolpaths(text, name)
+            if drl_probs:
+                layers['drill_problems'].extend(drl_probs)
+                continue
             layers['drill_holes'].extend(hs)
             if span[0] == 1:
                 layers['drill_holes_top'].extend(hs)
@@ -291,19 +550,27 @@ def classify_visual_layers(files, copper_layers=None):
 
 
 def write_synth_drill_gerber(holes, dst_path):
-    """将 fab_facts 解析并去重后的毫米坐标钻孔/槽孔写成标准 RS-274X 光绘层，消除 Excellon 格式歧义。"""
+    """将完整钻孔与多段/圆弧铣槽刀路写成标准 RS-274X 光绘层，消除 Excellon 格式歧义与折点丢失。"""
     seen = set()
     uniq = []
     for h in holes:
         dia = round(float(h['dia']), 4)
         if dia <= 0:
             continue
-        x1, y1 = round(float(h['x']), 4), round(float(h['y']), 4)
-        x2, y2 = round(float(h.get('x2', x1)), 4), round(float(h.get('y2', y1)), 4)
-        key = (dia, x1, y1, x2, y2, bool(h.get('slot')))
+        is_slot = bool(h.get('slot'))
+        raw_pts = h.get('pts')
+        if is_slot and raw_pts and len(raw_pts) >= 2:
+            pts = tuple((round(float(px), 4), round(float(py), 4)) for px, py in raw_pts)
+        elif is_slot:
+            x1, y1 = round(float(h['x']), 4), round(float(h['y']), 4)
+            x2, y2 = round(float(h.get('x2', x1)), 4), round(float(h.get('y2', y1)), 4)
+            pts = ((x1, y1), (x2, y2))
+        else:
+            pts = ((round(float(h['x']), 4), round(float(h['y']), 4)),)
+        key = (dia, is_slot, pts)
         if key not in seen:
             seen.add(key)
-            uniq.append((dia, x1, y1, x2, y2, bool(h.get('slot'))))
+            uniq.append((dia, is_slot, pts))
     if not uniq:
         return False
 
@@ -314,16 +581,17 @@ def write_synth_drill_gerber(holes, dst_path):
         lines.append(f'%ADD{code}C,{d:.4f}*%')
     cur = None
     um = lambda v: str(int(round(v * 1e6)))
-    for dia, x1, y1, x2, y2, is_slot in uniq:
+    for dia, is_slot, pts in uniq:
         code = ap_map[dia]
         if code != cur:
             lines.append(f'D{code}*')
             cur = code
-        if is_slot and (abs(x1 - x2) > 1e-6 or abs(y1 - y2) > 1e-6):
-            lines.append(f'X{um(x1)}Y{um(y1)}D02*')
-            lines.append(f'X{um(x2)}Y{um(y2)}D01*')
+        if is_slot and len(pts) >= 2 and any(abs(px - pts[0][0]) > 1e-6 or abs(py - pts[0][1]) > 1e-6 for px, py in pts[1:]):
+            lines.append(f'X{um(pts[0][0])}Y{um(pts[0][1])}D02*')
+            for px, py in pts[1:]:
+                lines.append(f'X{um(px)}Y{um(py)}D01*')
         else:
-            lines.append(f'X{um(x1)}Y{um(y1)}D03*')
+            lines.append(f'X{um(pts[0][0])}Y{um(pts[0][1])}D03*')
     lines.append('M02*')
     dst_path.write_text('\n'.join(lines) + '\n', encoding='ascii')
     return True

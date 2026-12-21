@@ -242,9 +242,42 @@ def main():
         pi_zip = write_zip(t / 'sensor-pi.zip', pi_proj)
         code_pi, info_pi = GP.generate_preview(pi_zip, t / 'sensor_pi.png', strict_zip=True)
         assert code_pi == 0 and info_pi['substrate'] == 'fr4-green' and info_pi['stiffener_files'] == [], info_pi
-        print('通过 10/10：项目名前缀含 pi（sensor-pi-*）时标准制板层优先，零误判补强')
+        print('通过 10/11：项目名前缀含 pi（sensor-pi-*）时标准制板层优先，零误判补强')
 
-    print('10/10 全部通过')
+        # 11. 正反对照 J：Excellon M15..M16 多段 L 形铣槽与 G02 圆弧铣槽无损还原（绝不坍缩成对角直线）
+        routed_drl = (
+            'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\n'
+            'G00X5.0Y3.0\nM15\nG01X10.0Y3.0\nX10.0Y8.0\nM16\n'
+            'G00X18.0Y4.0\nM15\nG02X22.0Y8.0A4.0\nM16\nG05\nM30\n'
+        )
+        holes_rt, probs_rt = GP.parse_excellon_toolpaths(routed_drl, 'rout.drl')
+        assert not probs_rt and len(holes_rt) == 3, (holes_rt, probs_rt)
+        synth_rt = t / 'synth_rt.gbr'
+        assert GP.write_synth_drill_gerber(holes_rt, synth_rt)
+        rt_png = t / 'rt_mask.png'
+        gerbv_bin = GP.find_bin('gerbv')
+        GP.raster_gerber(gerbv_bin, [synth_rt], rt_png, (0.0, 0.0), (30.0 / 25.4, 12.0 / 25.4), 508)
+        # 508 dpi = 20 px/mm；在顶底坐标 (0..30, 0..12) 中，图像 y 轴向下：px_x = x*20, px_y = (12 - y)*20
+        def px_white(px, py):
+            val = subprocess.check_output([magick_bin, str(rt_png), '-format', f'%[fx:p{{{px},{py}}}.r]', 'info:'], text=True).strip()
+            return float(val) > 0.5
+        # L 形拐点 (10,3) -> (200, 180) 必须被真实铣穿；对角中点 (7.5, 5.5) -> (150, 130) 绝不能被误铣穿
+        assert px_white(200, 180), 'L 形铣槽拐点 (10,3) 未被铣穿'
+        assert not px_white(150, 130), 'L 形铣槽被错误坍缩为 (5,3)->(10,8) 对角直线'
+        # G02 圆弧中点 (~19.17, 6.83) -> (383, 103) 必须被铣穿，弦外侧 (21.5, 4.5) -> (430, 150) 未被铣穿
+        assert px_white(383, 103) and not px_white(430, 150)
+        rt_zip = write_zip(t / 'routed_ok.zip', make_fpc_fixture(files_extra={'demo.drl': routed_drl.encode('ascii')}))
+        code_rt, info_rt = GP.generate_preview(rt_zip, t / 'routed_ok.png', strict_zip=True)
+        assert code_rt == 0, info_rt
+        # 缺半径/圆心的 G02 铣槽必须阻断报错（退出 1）
+        bad_arc_entries = make_fpc_fixture(files_extra={
+            'demo.drl': b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG00X5.0Y3.0\nM15\nG02X10.0Y8.0\nM16\nM30\n',
+        })
+        code_ba, info_ba = GP.generate_preview(write_zip(t / 'bad_arc.zip', bad_arc_entries), t / 'ba.png')
+        assert code_ba == 1 and any('圆弧铣槽' in p for p in info_ba['problems']), (code_ba, info_ba)
+        print('通过 11/11：Excellon M15..M16 多段 L 形铣槽与 G02 圆弧铣槽像素级无损验证')
+
+    print('11/11 全部通过')
     return 0
 
 
