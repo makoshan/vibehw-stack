@@ -349,6 +349,49 @@ def review_gaps_2(t):
     assert quiet(F.main, [str(d), '--out', str(t / 'no' / 'such' / 'x.json')]) == 2
 
 
+@case
+def zip_hygiene_gate(t):
+    """平铺纯 Gerber zip 零混包警告；塞入子目录、PDF/说明 TXT 或中文名在默认模式告警、--strict-zip 退出 1；嘉立创原生必读白名单放行。"""
+    d = kicad_set(t / 'clean')
+    clean_zip = t / 'clean.zip'
+    with zipfile.ZipFile(clean_zip, 'w') as zf:
+        for p in sorted(d.iterdir()):
+            zf.write(p, p.name)
+    fc = F.facts(clean_zip, strict_zip=True)
+    assert fc['problems'] == [] and fc['zip_hygiene'] == [], fc
+    assert quiet(F.main, [str(clean_zip), '--strict-zip']) == 0
+
+    eda_dir = easyeda_set(t / 'eda')
+    eda_zip = t / 'eda.zip'
+    with zipfile.ZipFile(eda_zip, 'w') as zf:
+        for p in sorted(eda_dir.iterdir()):
+            zf.write(p, p.name)
+    fe = F.facts(eda_zip, strict_zip=True)
+    assert fe['problems'] == [] and fe['zip_hygiene'] == [], fe
+
+    dirty_zip = t / 'dirty.zip'
+    with zipfile.ZipFile(dirty_zip, 'w') as zf:
+        for p in sorted(d.iterdir()):
+            zf.write(p, f'sub/{p.name}')
+        zf.writestr('01_DIMENSIONS.pdf', b'%PDF-1.4')
+        zf.writestr('说明.txt', '工程备注'.encode('utf-8'))
+    fd_warn = F.facts(dirty_zip, strict_zip=False)
+    assert fd_warn['problems'] == [] and len(fd_warn['zip_hygiene']) == 3, fd_warn
+    assert quiet(F.main, [str(dirty_zip)]) == 0
+    assert quiet(F.main, [str(dirty_zip), '--strict-zip']) == 1
+
+    # 正向白名单验证：混入 bom.json、placement.pos 或未知二进制杂项在 --strict-zip 下必须被拦截
+    pos_bom_zip = t / 'pos_bom.zip'
+    with zipfile.ZipFile(pos_bom_zip, 'w') as zf:
+        for p in sorted(d.iterdir()):
+            zf.write(p, p.name)
+        zf.writestr('bom.json', '{"items":[]}')
+        zf.writestr('board-top.pos', 'Ref,Val,Package,PosX,PosY,Rot,Side\n')
+    fpb = F.facts(pos_bom_zip, strict_zip=True)
+    assert any('bom.json' in p and 'board-top.pos' in p for p in fpb['problems']), fpb
+    assert quiet(F.main, [str(pos_bom_zip), '--strict-zip']) == 1
+
+
 def main():
     passed = 0
     for fn in CASES:
