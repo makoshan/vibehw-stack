@@ -275,9 +275,40 @@ def main():
         })
         code_ba, info_ba = GP.generate_preview(write_zip(t / 'bad_arc.zip', bad_arc_entries), t / 'ba.png')
         assert code_ba == 1 and any('圆弧铣槽' in p for p in info_ba['problems']), (code_ba, info_ba)
-        print('通过 11/11：Excellon M15..M16 多段 L 形铣槽与 G02 圆弧铣槽像素级无损验证')
+        print('通过 11/12：Excellon M15..M16 多段 L 形铣槽与 G02 圆弧铣槽像素级无损验证')
 
-    print('11/11 全部通过')
+        # 12. 正反对照 K：Gerber X2 TF.FilePolarity,Positive 阻焊层（像素代表油墨材料而非开窗）必须自动反相归一化，结果与 Negative 开窗阻焊一致
+        pos_mask = (
+            '%TF.FileFunction,Soldermask,Top*%\n%TF.FilePolarity,Positive*%\n'
+            + HEAD
+            + region_rect(0, 0, 30, 12)
+            + '%LPC*%\n'
+            + region_rect(2, 2, 8, 10)
+            + '%LPD*%\nM02*\n'
+        )
+        pos_mask_zip = write_zip(t / 'pos_mask.zip', make_fpc_fixture(files_extra={'demo-F_Mask.gts': pos_mask.encode('ascii')}))
+        pos_png = t / 'pos_mask.png'
+        code_pm, info_pm = GP.generate_preview(pos_mask_zip, pos_png, strict_zip=True)
+        assert code_pm == 0, info_pm
+        # 对比基线 good.png（Negative 开窗阻焊）与 pos_mask.png（Positive 材料阻焊）的像素均方根误差，确认焊盘露金与走线盖油未反转
+        cmp_res = subprocess.run(
+            [magick_bin, 'compare', '-metric', 'RMSE', str(out_png), str(pos_png), 'null:'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        )
+        rmse_str = cmp_res.stdout.strip()
+        # compare -metric RMSE 输出形如 "123.4 (0.00188)"，除标题文件名/SHA-256 文本区外整张预览图差异应 < 3%
+        m_norm = float(rmse_str.split('(')[1].split(')')[0]) if '(' in rmse_str else 1.0
+        assert m_norm < 0.03, f'Positive 阻焊归一化后与 Negative 基线差异过大：{rmse_str}'
+        # 非法 FilePolarity 值必须阻断报错
+        bad_pol = '%TF.FilePolarity,Inverted*%\n' + HEAD + 'M02*\n'
+        code_bp, info_bp = GP.generate_preview(
+            write_zip(t / 'bad_pol.zip', make_fpc_fixture(files_extra={'demo-F_Mask.gts': bad_pol.encode('ascii')})),
+            t / 'bp.png',
+        )
+        assert code_bp == 1 and any('FilePolarity' in p for p in info_bp['problems']), (code_bp, info_bp)
+        print(f'通过 12/12：Gerber X2 TF.FilePolarity,Positive 阻焊极性归一化验证（整图 RMSE={m_norm:.4f}）')
+
+    print('12/12 全部通过')
     return 0
 
 

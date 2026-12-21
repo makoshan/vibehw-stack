@@ -422,6 +422,14 @@ def parse_drill_span(name, text, copper_layers):
     return (1, n_cu), None
 
 
+def x2_polarity(text):
+    """提取 Gerber X2 `TF.FilePolarity`（`positive` 或 `negative`，未声明返回 `''`）。"""
+    cleaned = re.sub(r'(?m)^\s*G0?4(?!\s*#@!)\b[^*]*\*', '', text)
+    m = (re.search(r'%TF\.FilePolarity,([^*%]*)\*?%', cleaned, re.I)
+         or re.search(r'G04\s*#@!\s*TF\.FilePolarity,([^*]*)\*', cleaned, re.I))
+    return m.group(1).strip().lower() if m else ''
+
+
 def classify_visual_layers(files, copper_layers=None):
     """识别正反铜、阻焊/覆盖膜、丝印、板框、FPC 补强层及按跨层区分顶/底面开口的钻孔。"""
     if copper_layers is None:
@@ -450,6 +458,7 @@ def classify_visual_layers(files, copper_layers=None):
         'drill_holes_top': [],
         'drill_holes_bot': [],
         'drill_problems': [],
+        'polarities': {},
     }
     for name, data in sorted(files.items()):
         if name.lower().endswith('.gbrjob'):
@@ -478,6 +487,12 @@ def classify_visual_layers(files, copper_layers=None):
         if not is_gerber_like:
             continue
         fn = F.x2_function(text).lower()
+        pol = x2_polarity(text)
+        if pol and pol not in ('positive', 'negative'):
+            layers['drill_problems'].append(f'{name}: 非法 TF.FilePolarity 值 {pol!r}（仅支持 Positive 或 Negative）')
+            continue
+        if pol:
+            layers['polarities'][name] = pol
 
         # 1. 标准制板层（铜层、板框、钢网、阻焊、丝印、装配/胶水/Courtyard）优先判定，防止项目名含 pi/stiff 词元误吞标准层
         if ext == 'gtsl':
@@ -496,6 +511,9 @@ def classify_visual_layers(files, copper_layers=None):
                     layers['bot_cu'].append(name)
                 continue
             if role[0] == 'outline':
+                if pol == 'negative':
+                    layers['drill_problems'].append(f'{name}: 板框层不支持 TF.FilePolarity,Negative')
+                    continue
                 layers['outline'].append(name)
                 continue
             if role[0] == 'paste':
@@ -1131,12 +1149,31 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
         m_solid_top = build_side_solid(vis['drill_holes_top'], 'top')
         m_solid_bot = build_side_solid(vis['drill_holes_bot'], 'bot')
 
-        def layer_mask(key, tag_name):
+        def layer_mask(key, tag_name, target_polarity='positive'):
             dst = tmp / f'm_{tag_name}.png'
-            if vis[key]:
-                raster_gerber(gerbv_bin, [staged[n] for n in vis[key]], dst, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
-            else:
+            names = vis[key]
+            if not names:
                 make_black(magick_bin, im_w, im_h, dst)
+                return dst
+            pols = vis.get('polarities', {})
+            need_inv = [
+                (pols.get(n) == 'positive') if target_polarity == 'negative' else (pols.get(n) == 'negative')
+                for n in names
+            ]
+            if not any(need_inv):
+                raster_gerber(gerbv_bin, [staged[n] for n in names], dst, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
+                return dst
+            acc = None
+            for idx_f, (n, inv) in enumerate(zip(names, need_inv)):
+                part = tmp / f'm_{tag_name}_p{idx_f}.png'
+                raster_gerber(gerbv_bin, [staged[n]], part, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
+                if inv:
+                    subprocess.run([magick_bin, str(part), '-negate', str(part)], check=True)
+                if acc is None:
+                    acc = part
+                else:
+                    bool_op(magick_bin, acc, part, 'Lighten', acc)
+            shutil.copyfile(acc, dst)
             return dst
 
         top_png = tmp / 'top_view.png'
@@ -1146,10 +1183,10 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
             masks={
                 'solid': m_solid_top,
                 'outline': m_outline,
-                'cu': layer_mask('top_cu', 'top_cu'),
-                'mask': layer_mask('top_mask', 'top_mask'),
-                'silk': layer_mask('top_silk', 'top_silk'),
-                'stiff': layer_mask('stiff_top', 'stiff_top') if vis['stiff_top'] else None,
+                'cu': layer_mask('top_cu', 'top_cu', 'positive'),
+                'mask': layer_mask('top_mask', 'top_mask', 'negative'),
+                'silk': layer_mask('top_silk', 'top_silk', 'positive'),
+                'stiff': layer_mask('stiff_top', 'stiff_top', 'positive') if vis['stiff_top'] else None,
             },
             flip_x=False, out_png=top_png, tmp_dir=tmp, tag='top',
         )
@@ -1158,10 +1195,10 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
             masks={
                 'solid': m_solid_bot,
                 'outline': m_outline,
-                'cu': layer_mask('bot_cu', 'bot_cu'),
-                'mask': layer_mask('bot_mask', 'bot_mask'),
-                'silk': layer_mask('bot_silk', 'bot_silk'),
-                'stiff': layer_mask('stiff_bot', 'stiff_bot') if vis['stiff_bot'] else None,
+                'cu': layer_mask('bot_cu', 'bot_cu', 'positive'),
+                'mask': layer_mask('bot_mask', 'bot_mask', 'negative'),
+                'silk': layer_mask('bot_silk', 'bot_silk', 'positive'),
+                'stiff': layer_mask('stiff_bot', 'stiff_bot', 'positive') if vis['stiff_bot'] else None,
             },
             flip_x=True, out_png=bot_png, tmp_dir=tmp, tag='bot',
         )
