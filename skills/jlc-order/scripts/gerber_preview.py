@@ -169,9 +169,9 @@ def parse_excellon_toolpaths(text, name):
             incremental = False
             continue
 
-        m = re.match(r'T0*(\d+)((?:[FSBHZ][\d.]+)*)C([\d.]+)', u)
+        m = re.fullmatch(r'T0*(\d+)(?:[FSBHZ][\d.]+)*C([\d.]+)(?:[FSBHZ][\d.]+)*', u)
         if m:
-            tools[m.group(1)] = float(m.group(3)) * unit
+            tools[m.group(1)] = float(m.group(2)) * unit
             if not header:
                 cur = m.group(1)
             continue
@@ -179,7 +179,7 @@ def parse_excellon_toolpaths(text, name):
         if m:
             cur = m.group(1) if m.group(1) != '0' else None
             continue
-        if header and re.match(r'(FMAT|VER|DETECT|ATC|FS|SBK)\b', u):
+        if header and re.fullmatch(r'(?:FMAT,[12]|VER,\d+|DETECT,(?:ON|OFF)|ATC,(?:ON|OFF))', u):
             continue
 
         if u == 'G05':
@@ -270,7 +270,7 @@ def parse_excellon_toolpaths(text, name):
             elif gcode in (1, 2, 3):
                 routing = True
                 interp = f'G0{gcode}'
-            elif gcode in (5, 81):
+            elif gcode == 5:
                 routing = False
                 plunged = False
                 interp = 'drill'
@@ -296,7 +296,13 @@ def parse_excellon_toolpaths(text, name):
             problems.append(f'{name}: 同一行含重复坐标轴参数 {u}')
             continue
         c = dict(pairs)
+        if ('I' in c or 'J' in c) and not (routing and interp in ('G02', 'G03')):
+            problems.append(f'{name}: 非圆弧铣槽指令不可携带圆心偏移 I/J（{u}）')
+            continue
         if 'A' in c:
+            if not routing:
+                problems.append(f'{name}: 钻孔模式不支持圆弧半径参数 A（{u}）')
+                continue
             arc_rad = abs(num(c['A']))
         if 'X' not in c and 'Y' not in c:
             continue

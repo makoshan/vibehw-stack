@@ -312,6 +312,7 @@ def main():
         for bad_tag, bad_drl in [
             ('g32_after_g00', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG00X10.0Y6.0\nG32X15.0Y6.0A3.0\nM30\n'),
             ('g32_bare', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG32X15.0Y6.0A3.0\nM30\n'),
+            ('g81_fmat2_dil', b'M48\nFMAT,2\nMETRIC\nT1C1.000\n%\nG90\nT1\nG81X1.0Y5.0\nX10.0Y3.0\nX20.0Y8.0\nM30\n'),
             ('m80_mirror', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nM80\nX15.0Y6.0\nM30\n'),
         ]:
             bz = write_zip(t / f'{bad_tag}.zip', make_fpc_fixture(files_extra={'demo.drl': bad_drl}))
