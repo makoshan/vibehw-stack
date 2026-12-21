@@ -220,13 +220,12 @@ def classify_visual_layers(files, copper_layers=None):
             continue
         fn = F.x2_function(text).lower()
 
-        # 优先识别 FPC 补强层（要求明确含 gtsl/gbsl/stiffener/reinforce/独立 pi 词元，避免把普通 User_1 尺寸图误作补强）
-        is_stiff = ext in ('gtsl', 'gbsl') or bool(re.search(r'(stiffener|reinforce|(?<![a-z0-9])pi(?![a-z]))', stem))
-        if is_stiff:
-            if ext == 'gtsl' or 'topstiffener' in stem or 'frontstiffener' in stem or re.search(r'(?:^|[-_.])(top|front|f)(?:$|[-_.])', stem):
-                layers['stiff_top'].append(name)
-            else:
-                layers['stiff_bot'].append(name)
+        # 1. 标准制板层（铜层、板框、钢网、阻焊、丝印、装配/胶水/Courtyard）优先判定，防止项目名含 pi/stiff 词元误吞标准层
+        if ext == 'gtsl':
+            layers['stiff_top'].append(name)
+            continue
+        if ext == 'gbsl':
+            layers['stiff_bot'].append(name)
             continue
 
         role = F.layer_role(name, fn)
@@ -263,6 +262,30 @@ def classify_visual_layers(files, copper_layers=None):
             continue
         if ext == 'gbo' or re.search(r'(^|[-_.])b[._]silk|bottomsilkscreen', stem):
             layers['bot_silk'].append(name)
+            continue
+
+        # 常见非补强辅助层（装配图、贴片胶、Courtyard、纯尺寸注释层）直接跳过
+        if fn.startswith(('glue', 'assemblydrawing', 'component', 'fab', 'courtyard')) or re.search(
+            r'(^|[-_.])([fb][._](fab|adhes|crtyd)|user[._](drawings|comments|eco[12]))$', stem
+        ):
+            continue
+
+        # 2. 仅对未归入标准制板层的剩余光绘识别 FPC 补强层（PI 词元须带补强/面别上下文，避免误伤 sensor-pi-* 项目前缀）
+        is_stiff = bool(
+            re.search(
+                r'(stiffener|reinforce|(?:back|bot|bottom|top|front|stiff|user[_.]?\d+)[-_.]*pi(?![a-z])|(?<![a-z0-9])pi[-_.]*(?:stiff|reinforce|total\d*))',
+                stem,
+            )
+        )
+        if is_stiff:
+            top_hits = list(re.finditer(r'topstiffener|frontstiffener|(?:^|[-_.])(top|front|f)(?:$|[-_.])', stem))
+            bot_hits = list(re.finditer(r'bottomstiffener|backstiffener|(?:^|[-_.])(back|bot|bottom|b)(?:$|[-_.])', stem))
+            top_pos = top_hits[-1].start() if top_hits else -1
+            bot_pos = bot_hits[-1].start() if bot_hits else -1
+            if top_pos > bot_pos:
+                layers['stiff_top'].append(name)
+            else:
+                layers['stiff_bot'].append(name)
             continue
     return layers
 

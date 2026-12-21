@@ -140,21 +140,21 @@ def main():
         magick_bin = GP.find_bin('magick') or GP.find_bin('convert')
         colors = int(subprocess.check_output([magick_bin, str(out_png), '-format', '%k', 'info:'], text=True).strip())
         assert colors >= 12, f'渲染颜色数异常偏少：{colors}'
-        print('通过 1/9：正例 FPC 双面+补强+钻孔实物仿真渲染')
+        print('通过 1/10：正例 FPC 双面+补强+钻孔实物仿真渲染')
 
         # 2. 反例 A：缺板框层必须拒绝（退出 1）
         no_edge_zip = write_zip(t / 'no_edge.zip', make_fpc_fixture(outline_body=''))
         code_ne, info_ne = GP.generate_preview(no_edge_zip, t / 'ne.png')
         assert code_ne == 1 and any('板框' in p for p in info_ne['problems']), info_ne
         assert not (t / 'ne.png').exists()
-        print('通过 2/9：必败反例 A（缺板框阻断）')
+        print('通过 2/10：必败反例 A（缺板框阻断）')
 
         # 3. 反例 B：三边未闭合板框必须被拦截（退出 1）
         open_zip = write_zip(t / 'open_edge.zip', make_fpc_fixture(outline_body=open_u_outline(0, 0, 30, 12)))
         code_op, info_op = GP.generate_preview(open_zip, t / 'op.png')
         assert code_op == 1 and any('未闭合' in p for p in info_op['problems']), info_op
         assert not (t / 'op.png').exists()
-        print('通过 3/9：必败反例 B（未闭合开口板框阻断）')
+        print('通过 3/10：必败反例 B（未闭合开口板框阻断）')
 
         # 4. 反例 C：混入 PDF/bom.json/pos 与子目录在 --strict-zip 下必须退出 1，默认模式出图并记录 zip_hygiene
         mixed_zip = write_zip(
@@ -165,7 +165,7 @@ def main():
         assert code_strict == 1 and not (t / 'strict.png').exists()
         code_warn, info_warn = GP.generate_preview(mixed_zip, t / 'warn.png', strict_zip=False)
         assert code_warn == 0 and len(info_warn['zip_hygiene']) == 2 and (t / 'warn.png').is_file(), info_warn
-        print('通过 4/9：必败反例 C（--strict-zip 拦截子目录与 PDF/json/pos 混包）')
+        print('通过 4/10：必败反例 C（--strict-zip 拦截子目录与 PDF/json/pos 混包）')
 
         # 5. 正例 D：Edge_Cuts 内部闭合铣槽挖空（12×6 mm 占 30×12 mm 板的 20%）必须真实挖穿而非被填成实心基材
         cutout_zip = write_zip(
@@ -177,7 +177,7 @@ def main():
         # 挖去 20% 内窗后，实心面积比必须显著小于无内窗基线（下降约 18%–22%）
         drop_ratio = (meta['body_area_ratio'] - info_cut['body_area_ratio']) / meta['body_area_ratio']
         assert 0.14 <= drop_ratio <= 0.26, (meta['body_area_ratio'], info_cut['body_area_ratio'], drop_ratio)
-        print(f'通过 5/9：Edge_Cuts 内部闭合铣槽挖空保留（实心比 {meta["body_area_ratio"]:.4f} → {info_cut["body_area_ratio"]:.4f}，挖除 {drop_ratio:.1%}）')
+        print(f'通过 5/10：Edge_Cuts 内部闭合铣槽挖空保留（实心比 {meta["body_area_ratio"]:.4f} → {info_cut["body_area_ratio"]:.4f}，挖除 {drop_ratio:.1%}）')
 
         # 6. 反例 E：三边未闭合外框 + 内部闭合铣槽（包括分离态与共边粘连 'P' 形态），绝不能把内槽误充板体放行
         for sub_name, bad_outline in [
@@ -188,7 +188,7 @@ def main():
             code_b, info_b = GP.generate_preview(bad_z, t / f'{sub_name}.png')
             assert code_b == 1 and any('未闭合' in p for p in info_b['problems']), (sub_name, code_b, info_b)
             assert not (t / f'{sub_name}.png').exists()
-        print('通过 6/9：必败反例 E（外框开口但含闭合内铣槽/共边粘连开口，均独立检出阻断）')
+        print('通过 6/10：必败反例 E（外框开口但含闭合内铣槽/共边粘连开口，均独立检出阻断）')
 
         # 7. 反例 F：外框闭合但内部铣槽未闭合，同样必须检出阻断
         open_slot_zip = write_zip(
@@ -198,13 +198,13 @@ def main():
         code_os, info_os = GP.generate_preview(open_slot_zip, t / 'os.png')
         assert code_os == 1 and any('未闭合' in p for p in info_os['problems']), info_os
         assert not (t / 'os.png').exists()
-        print('通过 7/9：必败反例 F（外框闭合但内铣槽未闭合阻断）')
+        print('通过 7/10：必败反例 F（外框闭合但内铣槽未闭合阻断）')
 
         # 8. 正例 G：100×100 mm 细窄 1 mm 宽 L 形柔性带（body_area_ratio < 0.025）闭合校验正常放行
         l_fpc_zip = write_zip(t / 'narrow_l_fpc.zip', make_fpc_fixture(outline_body=narrow_l_outline(100.0, 1.0)))
         code_lf, info_lf = GP.generate_preview(l_fpc_zip, t / 'narrow_l.png', strict_zip=True)
         assert code_lf == 0 and 0.005 < info_lf['body_area_ratio'] < 0.03, (code_lf, info_lf)
-        print(f'通过 8/9：细窄 100×100 mm L 形 FPC 正常放行（body_area_ratio={info_lf["body_area_ratio"]:.4f} < 0.03）')
+        print(f'通过 8/10：细窄 100×100 mm L 形 FPC 正常放行（body_area_ratio={info_lf["body_area_ratio"]:.4f} < 0.03）')
 
         # 9. 正反对照 H：4 层 HDI 跨层盲埋孔（内埋孔 L2-L3 不打穿正反面，顶盲 L1-L2 仅打穿顶面，未标层号盲孔阻断）
         in1_cu = HEAD + '%ADD11C,0.2000*%\nD11*\n' + f'X{um(2)}Y{um(2)}D02*\nX{um(20)}Y{um(2)}D01*\nM02*\n'
@@ -232,9 +232,19 @@ def main():
         ambig_zip = write_zip(t / 'hdi_ambig.zip', ambig_entries)
         code_amb, info_amb = GP.generate_preview(ambig_zip, t / 'ambig.png')
         assert code_amb == 1 and any('盲埋孔' in p for p in info_amb['problems']), (code_amb, info_amb)
-        print('通过 9/9：4 层 HDI 盲埋孔跨层开口分离与未标层号盲孔阻断')
+        print('通过 9/10：4 层 HDI 盲埋孔跨层开口分离与未标层号盲孔阻断')
 
-    print('9/9 全部通过')
+        # 10. 正例 I：项目名含 pi/stiffener 词元（如 sensor-pi-*）时标准铜/框/阻焊/丝印层优先，不被补强规则误吞
+        base_fx = make_fpc_fixture()
+        pi_proj = {k.replace('demo', 'sensor-pi'): v for k, v in base_fx.items() if 'BACK_PI' not in k}
+        pi_proj['sensor-pi-F_Fab.gbr'] = base_fx['demo-B_Silkscreen.gbo']
+        pi_proj['sensor-pi-User_Drawings.gbr'] = base_fx['demo-B_Silkscreen.gbo']
+        pi_zip = write_zip(t / 'sensor-pi.zip', pi_proj)
+        code_pi, info_pi = GP.generate_preview(pi_zip, t / 'sensor_pi.png', strict_zip=True)
+        assert code_pi == 0 and info_pi['substrate'] == 'fr4-green' and info_pi['stiffener_files'] == [], info_pi
+        print('通过 10/10：项目名前缀含 pi（sensor-pi-*）时标准制板层优先，零误判补强')
+
+    print('10/10 全部通过')
     return 0
 
 
