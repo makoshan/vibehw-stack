@@ -247,11 +247,15 @@ def bool_op(magick_bin, a, b, compose, dst):
     subprocess.run([magick_bin, str(a), str(b), '-compose', compose, '-composite', str(dst)], check=True)
 
 
-def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
-    """基于黑白游程二部图的奇偶嵌套深度（Even-Odd）构造实心板体掩模。
+def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir, dpi=300):
+    """基于 (8,4) 数字拓扑黑白游程二部图的奇偶嵌套深度构造实心板体掩模，并逐轮廓独立校验闭合性。
 
-    既能检出未闭合开口板框（外背景直灌入内导致无 depth>=1 区域），又能精确挖穿 Edge_Cuts/GKO
-    层内任意嵌套的闭合铣槽镂空（depth=0 板外背景，depth=1 板体实心，depth=2 内部铣槽挖空，depth=3 槽内岛实心）。
+    1. 白轮廓走 8-连通、黑背景走 4-连通（离散 Jordan 闭曲线定理严格成立）：
+       每一条独立的白色轮廓分量必须至少分隔 2 个不同的黑色连通域（拦截任何游离未闭合外框或未闭合内铣槽，
+       即使外框开口同时内部存在闭合铣槽也不会误把铣槽当成板体放行）。
+    2. 逐像素沿轮廓短轴方向检查两侧黑域分隔性（拦截开口轮廓与闭合回路粘连成 'P' 形的单侧悬空边）。
+    3. 闭合校验通过后，按二部图 BFS 奇偶深度（depth=0 板外，depth=1 板体，depth=2 内铣槽挖空，depth=3 槽内岛）生成掩模。
+    返回: (body_ratio, closure_problem)，闭合正常时 closure_problem 为 None。
     """
     closed_pgm = tmp_dir / 'outline_closed.pgm'
     subprocess.run([
@@ -289,13 +293,11 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
 
     # 1. 按行提取黑白交替游程（color 0 = 黑域，color 1 = 白轮廓线），四周包 1 圈虚拟黑边确保外背景连通为单一根
     parent = []
-    run_color = []
     rows_runs = []
 
-    def new_run(c):
+    def new_run():
         rid = len(parent)
         parent.append(rid)
-        run_color.append(c)
         return rid
 
     def find(x):
@@ -312,7 +314,7 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
             else:
                 parent[ra] = rb
 
-    ext_seed = new_run(0)
+    ext_seed = new_run()
     run_re = re.compile(b'\x00+|[^\x00]+')
     for y in range(h):
         row_bytes = bytes(pixels[y * w:(y + 1) * w])
@@ -320,18 +322,17 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
         for m in run_re.finditer(row_bytes):
             s, e = m.start(), m.end()
             c = 0 if row_bytes[s] == 0 else 1
-            rid = new_run(c)
+            rid = new_run()
             if c == 0 and (y == 0 or y == h - 1 or s == 0 or e == w):
                 union(rid, ext_seed)
             cur.append((s, e, c, rid))
         rows_runs.append(cur)
 
-    # 2. 合并上下相邻行同色重叠游程（4-连通），同时记录异色水平/垂直相邻关系
+    # 2. 相邻行合并：白轮廓采用 8-连通（含对角接触 s2 <= e1 且 e2 >= s1），黑背景与黑白邻接采用 4-连通
     raw_bw_edges = []
     for y in range(h):
         cur = rows_runs[y]
         for i in range(len(cur) - 1):
-            # 同一行黑白必交替相邻
             _, _, c1, r1 = cur[i]
             _, _, c2, r2 = cur[i + 1]
             if c1 != c2:
@@ -339,21 +340,24 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
         if y == 0:
             continue
         prev = rows_runs[y - 1]
-        i = j = 0
-        while i < len(prev) and j < len(cur):
-            s1, e1, c1, r1 = prev[i]
-            s2, e2, c2, r2 = cur[j]
-            if max(s1, s2) < min(e1, e2):
-                if c1 == c2:
+        j0 = 0
+        n_cur = len(cur)
+        for s1, e1, c1, r1 in prev:
+            while j0 < n_cur and cur[j0][1] < s1:
+                j0 += 1
+            j = j0
+            while j < n_cur and cur[j][0] <= e1:
+                s2, e2, c2, r2 = cur[j]
+                if c1 == 1 and c2 == 1:
                     union(r1, r2)
-                else:
-                    raw_bw_edges.append((r1, r2) if c1 == 0 else (r2, r1))
-            if e1 <= e2:
-                i += 1
-            else:
+                elif max(s1, s2) < min(e1, e2):
+                    if c1 == c2:
+                        union(r1, r2)
+                    else:
+                        raw_bw_edges.append((r1, r2) if c1 == 0 else (r2, r1))
                 j += 1
 
-    # 3. 构造压缩后的黑色区域 ↔ 白色轮廓组件二部图，从外背景根做 0-1/二部 BFS 计算黑色区域奇偶嵌套深度
+    # 3. 构造压缩后的黑色区域 ↔ 白色轮廓组件二部图，并逐条独立检验白轮廓闭环性
     b_to_w = {}
     w_to_b = {}
     for br, wr in raw_bw_edges:
@@ -361,6 +365,114 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
         b_to_w.setdefault(rb, set()).add(rw)
         w_to_b.setdefault(rw, set()).add(rb)
 
+    w_comp_px = {}
+    for cur in rows_runs:
+        for s, e, c, rid in cur:
+            if c == 1:
+                rw = find(rid)
+                w_comp_px[rw] = w_comp_px.get(rw, 0) + (e - s)
+
+    if not w_comp_px:
+        make_black(magick_bin, w, h, m_body_png)
+        return 0.0, '板框层无有效轮廓像素，嘉立创平台无法生成仿真图与外形'
+
+    open_comp_px = [px for rw, px in w_comp_px.items() if len(w_to_b.get(rw, ())) < 2]
+    if open_comp_px:
+        make_black(magick_bin, w, h, m_body_png)
+        return 0.0, (
+            f'板框存在 {len(open_comp_px)} 条未闭合轮廓（未分隔内外区域，最大开口轮廓 {max(open_comp_px)} px），'
+            '嘉立创平台无法生成仿真图与外形'
+        )
+
+    # 4. 短轴跨线两侧黑域一致性检验：拦截开口边粘连在闭合铣槽上的 'P' 形/单端悬空开口边
+    ext_b = find(ext_seed) + 1
+    b_grid = [0] * (w * h)
+    for y, cur in enumerate(rows_runs):
+        off = y * w
+        for s, e, c, rid in cur:
+            if c == 0:
+                b_grid[off + s:off + e] = [find(rid) + 1] * (e - s)
+
+    col_b_up = [ext_b] * w
+    col_y_start = [0] * w
+    up_info = {}
+    for y in range(h):
+        off = y * w
+        for s, e, c, _ in rows_runs[y]:
+            if c == 0:
+                for x in range(s, e):
+                    col_b_up[x] = b_grid[off + x]
+                    col_y_start[x] = y + 1
+            else:
+                up_info[(y, s)] = (col_b_up[s:e], col_y_start[s:e])
+
+    col_b_dn = [ext_b] * w
+    col_y_end = [h] * w
+    dang_mask = bytearray(w * h)
+    thin_samples = []
+    for y in range(h - 1, -1, -1):
+        off = y * w
+        cur = rows_runs[y]
+        for idx_r, (s, e, c, _) in enumerate(cur):
+            if c == 0:
+                for x in range(s, e):
+                    col_b_dn[x] = b_grid[off + x]
+                    col_y_end[x] = y
+            else:
+                wh = e - s
+                b_left = find(cur[idx_r - 1][3]) + 1 if idx_r > 0 else ext_b
+                b_right = find(cur[idx_r + 1][3]) + 1 if idx_r + 1 < len(cur) else ext_b
+                lr_diff = (b_left != b_right)
+                b_ups, y_starts = up_info[(y, s)]
+                for k, x in enumerate(range(s, e)):
+                    wv = col_y_end[x] - y_starts[k]
+                    thin_samples.append(wh if wh < wv else wv)
+                    ud_diff = (b_ups[k] != col_b_dn[x])
+                    sep = lr_diff if wh < wv else (ud_diff if wv < wh else (lr_diff or ud_diff))
+                    if not sep:
+                        dang_mask[off + x] = 255
+
+    thin_samples.sort()
+    stroke_p90 = thin_samples[int(len(thin_samples) * 0.9)] if thin_samples else 4
+    dang_limit_px = max(14, int(round(stroke_p90 * 2.5)), int(round(0.8 * dpi / 25.4)))
+    visited_dang = bytearray(w * h)
+    max_dang_span = 0
+    for idx_p in range(w * h):
+        if dang_mask[idx_p] and not visited_dang[idx_p]:
+            visited_dang[idx_p] = 1
+            q_d = [idx_p]
+            dx0 = dx1 = idx_p % w
+            dy0 = dy1 = idx_p // w
+            head = 0
+            while head < len(q_d):
+                p_cur = q_d[head]
+                head += 1
+                px, py = p_cur % w, p_cur // w
+                if px < dx0:
+                    dx0 = px
+                if px > dx1:
+                    dx1 = px
+                if py < dy0:
+                    dy0 = py
+                if py > dy1:
+                    dy1 = py
+                for ny in (py - 1, py, py + 1):
+                    if 0 <= ny < h:
+                        noff = ny * w
+                        for nx in (px - 1, px, px + 1):
+                            if 0 <= nx < w:
+                                np_idx = noff + nx
+                                if dang_mask[np_idx] and not visited_dang[np_idx]:
+                                    visited_dang[np_idx] = 1
+                                    q_d.append(np_idx)
+            max_dang_span = max(max_dang_span, dx1 - dx0 + 1, dy1 - dy0 + 1)
+
+    if max_dang_span > dang_limit_px:
+        make_black(magick_bin, w, h, m_body_png)
+        span_mm = max_dang_span * 25.4 / max(1.0, float(dpi))
+        return 0.0, f'板框存在未闭合悬空边（单侧悬空跨度 {span_mm:.2f} mm），嘉立创平台无法生成仿真图与外形'
+
+    # 5. 从外背景根做二部图 BFS 计算黑域奇偶嵌套深度
     ext_root = find(ext_seed)
     black_depth = {ext_root: 0}
     visited_white = set()
@@ -386,20 +498,20 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir):
 
     out_buf = bytearray(w * h)
     solid_px = 0
-    white_Span = b'\xff' * w
+    white_span = b'\xff' * w
     for y, cur in enumerate(rows_runs):
         base_off = y * w
         for s, e, _, rid in cur:
             if find(rid) in solid_roots:
                 span = e - s
-                out_buf[base_off + s:base_off + e] = white_Span[:span]
+                out_buf[base_off + s:base_off + e] = white_span[:span]
                 solid_px += span
 
     body_pgm = tmp_dir / 'body_evenodd.pgm'
     header = f'P5\n{w} {h}\n255\n'.encode('ascii')
     body_pgm.write_bytes(header + bytes(out_buf))
     subprocess.run([magick_bin, str(body_pgm), str(m_body_png)], check=True)
-    return solid_px / float(w * h)
+    return solid_px / float(w * h), None
 
 
 def render_side(magick_bin, w, h, theme, pad_hex, masks, flip_x, out_png, tmp_dir, tag):
@@ -608,7 +720,13 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
 
         m_body = tmp / 'm_body.png'
         outline_ratio = img_mean(magick_bin, m_outline)
-        body_ratio = build_even_odd_body_mask(magick_bin, m_outline, m_body, tmp)
+        body_ratio, closure_err = build_even_odd_body_mask(magick_bin, m_outline, m_body, tmp, dpi=dpi)
+        if closure_err:
+            return 1, {
+                'problems': [closure_err],
+                'warnings': f['warnings'],
+                'zip_hygiene': f['zip_hygiene'],
+            }
         # 闭合板框填充后的实心面积必定显著大于轮廓细线面积
         if body_ratio < max(0.03, outline_ratio * 2.2):
             return 1, {
