@@ -97,8 +97,93 @@ def find_bin(name):
     return None
 
 
-def classify_visual_layers(files):
-    """识别正反铜、阻焊/覆盖膜、丝印、板框与 FPC 补强层。"""
+def parse_drill_span(name, text, copper_layers):
+    """解析 Excellon 钻孔文件的起止铜层跨度 (l_start, l_end)，1 为顶层，copper_layers 为底层。
+
+    支持 Gerber X2 `TF.FileFunction,Plated,<a>,<b>,...`、`;LAYER=<a>..<b>` 头注释及 KiCad / 嘉立创EDA
+    盲埋孔文件名（如 `*-F_Cu-In1_Cu.drl`、`*-In1_Cu-In2_Cu.drl`、`*-L1-L2.drl`、`*Blind_1-2.DRL`）。
+    若显式声明 Blind/Buried 却缺失起止层号或层号越界，返回 `(None, 错误信息)` 由上层阻断报错。
+    """
+    n_cu = max(1, int(copper_layers or 1))
+    base = name.rsplit('/', 1)[-1]
+    low = base.lower()
+    stem = low.rsplit('.', 1)[0]
+
+    span = None
+    explicit_partial = False
+    for raw in text.splitlines()[:80]:
+        s = raw.strip()
+        if s in ('%', 'M95'):
+            break
+        if not s.startswith(';'):
+            continue
+        u = s.upper().replace(' ', '')
+        m = re.search(r'TF\.FILEFUNCTION,(?:NONPLATED|PLATED),(\d+),(\d+)', u)
+        if m:
+            span = (int(m.group(1)), int(m.group(2)))
+            break
+        m = re.search(r';LAYERS?=L?(\d+)(?:\.\.|[-:,/])L?(\d+)', u)
+        if m:
+            span = (int(m.group(1)), int(m.group(2)))
+            break
+        if re.search(r'\b(BLIND|BURIED)\b', s, re.I):
+            explicit_partial = True
+
+    if span is None:
+        m = re.search(r'(?:^|[-_.])f[._]cu[-_]+in(\d+)[._]cu(?:$|[-_.])', stem)
+        if m:
+            span = (1, int(m.group(1)) + 1)
+        m = (span is None) and re.search(r'(?:^|[-_.])in(\d+)[._]cu[-_]+in(\d+)[._]cu(?:$|[-_.])', stem)
+        if m:
+            span = (int(m.group(1)) + 1, int(m.group(2)) + 1)
+        m = (span is None) and re.search(r'(?:^|[-_.])in(\d+)[._]cu[-_]+b[._]cu(?:$|[-_.])', stem)
+        if m:
+            span = (int(m.group(1)) + 1, n_cu)
+        m = (span is None) and re.search(r'(?:^|[-_.])f[._]cu[-_]+b[._]cu(?:$|[-_.])', stem)
+        if m:
+            span = (1, n_cu)
+        m = (span is None) and re.search(r'(?:^|[-_.])l(\d+)[-_.]l(\d+)(?:$|[-_.])', stem)
+        if m:
+            span = (int(m.group(1)), int(m.group(2)))
+        m = (span is None) and re.search(r'(?:blind|buried)[-_a-z]*?l?(\d+)[-_.]l?(\d+)(?:$|[-_.])', stem)
+        if m:
+            span = (int(m.group(1)), int(m.group(2)))
+
+    if re.search(r'(?:^|[^a-z])(blind|buried)(?:[^a-z]|$)', stem):
+        explicit_partial = True
+
+    if span is not None:
+        a, b = min(span[0], span[1]), max(span[0], span[1])
+        if a < 1 or b > n_cu:
+            return None, f'{name}: 钻孔跨层 L{a}-L{b} 超出总铜层数 1..{n_cu}'
+        if n_cu > 1 and a == b:
+            return None, f'{name}: 钻孔起止铜层相同（L{a}-L{b}），无效跨层'
+        return (a, b), None
+
+    if explicit_partial:
+        return None, f'{name}: 盲埋孔钻孔文件未标明起止层号（如 TF.FileFunction,Plated,1,2,Blind 或 L1-L2），无法确定正反面开口'
+
+    return (1, n_cu), None
+
+
+def classify_visual_layers(files, copper_layers=None):
+    """识别正反铜、阻焊/覆盖膜、丝印、板框、FPC 补强层及按跨层区分顶/底面开口的钻孔。"""
+    if copper_layers is None:
+        n_cu = 0
+        for name, data in files.items():
+            if name.lower().endswith('.gbrjob'):
+                continue
+            txt = F.text_of(data)
+            if F.is_excellon(name, txt):
+                continue
+            if F.GERBER_EXT.search(name) and re.search(r'%FS|%MO|D0?[123]\*', txt):
+                r = F.layer_role(name, F.x2_function(txt))
+                if r and r[0] == 'copper':
+                    n_cu += 1
+        copper_layers = max(1, n_cu)
+    else:
+        copper_layers = max(1, int(copper_layers))
+
     layers = {
         'top_cu': [], 'bot_cu': [],
         'top_mask': [], 'bot_mask': [],
@@ -106,14 +191,25 @@ def classify_visual_layers(files):
         'outline': [],
         'stiff_top': [], 'stiff_bot': [],
         'drill_holes': [],
+        'drill_holes_top': [],
+        'drill_holes_bot': [],
+        'drill_problems': [],
     }
     for name, data in sorted(files.items()):
         if name.lower().endswith('.gbrjob'):
             continue
         text = F.text_of(data)
         if F.is_excellon(name, text):
+            span, span_err = parse_drill_span(name, text, copper_layers)
+            if span_err:
+                layers['drill_problems'].append(span_err)
+                continue
             hs, _ = F.excellon(text, name)
             layers['drill_holes'].extend(hs)
+            if span[0] == 1:
+                layers['drill_holes_top'].extend(hs)
+            if span[1] == copper_layers:
+                layers['drill_holes_bot'].extend(hs)
             continue
         base = name.rsplit('/', 1)[-1]
         low = base.lower()
@@ -124,16 +220,13 @@ def classify_visual_layers(files):
             continue
         fn = F.x2_function(text).lower()
 
-        # 优先识别 FPC 补强层（避免被其他规则吞掉）
-        if ext == 'gtsl' or 'topstiffener' in stem or re.search(r'(top|front)[-_.]?(pi|stiff)', stem):
-            layers['stiff_top'].append(name)
-            continue
-        if ext == 'gbsl' or 'bottomstiffener' in stem or re.search(r'(back|bot|bottom)[-_.]?(pi|stiff)', stem):
-            layers['stiff_bot'].append(name)
-            continue
-        if re.search(r'(stiffener|reinforce|[-_.]pi[-_.\d]|user[_.]?[12])', stem):
-            # 未显式标 top 的 User_1/PI 补强层默认归背面补强（FPC 金手指背补强惯例），并在标签中保留原文件名
-            layers['stiff_bot'].append(name)
+        # 优先识别 FPC 补强层（要求明确含 gtsl/gbsl/stiffener/reinforce/独立 pi 词元，避免把普通 User_1 尺寸图误作补强）
+        is_stiff = ext in ('gtsl', 'gbsl') or bool(re.search(r'(stiffener|reinforce|(?<![a-z0-9])pi(?![a-z]))', stem))
+        if is_stiff:
+            if ext == 'gtsl' or 'topstiffener' in stem or 'frontstiffener' in stem or re.search(r'(?:^|[-_.])(top|front|f)(?:$|[-_.])', stem):
+                layers['stiff_top'].append(name)
+            else:
+                layers['stiff_bot'].append(name)
             continue
 
         role = F.layer_role(name, fn)
@@ -491,9 +584,13 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir, dpi
 
     # 实心判定：奇深度黑域（depth % 2 == 1）为板体，偶深度黑域（0=板外，2=内部闭合铣槽挖空）为空；
     # 白色轮廓线只要毗邻任一奇深度板体即归入板体边缘。
-    solid_roots = {rb for rb, d in black_depth.items() if d % 2 == 1}
+    odd_black_roots = {rb for rb, d in black_depth.items() if d % 2 == 1}
+    if not odd_black_roots:
+        make_black(magick_bin, w, h, m_body_png)
+        return 0.0, '板框未围出任何有效内部板体区域，嘉立创平台无法生成仿真图与外形'
+    solid_roots = set(odd_black_roots)
     for rw, b_set in w_to_b.items():
-        if any(rb in solid_roots for rb in b_set):
+        if any(rb in odd_black_roots for rb in b_set):
             solid_roots.add(rw)
 
     out_buf = bytearray(w * h)
@@ -670,7 +767,9 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
         return 1, {'problems': f['problems'], 'warnings': f['warnings'], 'zip_hygiene': f['zip_hygiene']}
 
     files = F.load_files(src_path)
-    vis = classify_visual_layers(files)
+    vis = classify_visual_layers(files, copper_layers=f['copper_layers'])
+    if vis['drill_problems']:
+        return 1, {'problems': vis['drill_problems'], 'warnings': f['warnings'], 'zip_hygiene': f['zip_hygiene']}
     if not vis['outline']:
         return 1, {'problems': ['未找到板框层'], 'warnings': f['warnings'], 'zip_hygiene': f['zip_hygiene']}
 
@@ -719,7 +818,6 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
         im_w, im_h = img_size(magick_bin, m_outline)
 
         m_body = tmp / 'm_body.png'
-        outline_ratio = img_mean(magick_bin, m_outline)
         body_ratio, closure_err = build_even_odd_body_mask(magick_bin, m_outline, m_body, tmp, dpi=dpi)
         if closure_err:
             return 1, {
@@ -727,24 +825,20 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
                 'warnings': f['warnings'],
                 'zip_hygiene': f['zip_hygiene'],
             }
-        # 闭合板框填充后的实心面积必定显著大于轮廓细线面积
-        if body_ratio < max(0.03, outline_ratio * 2.2):
-            return 1, {
-                'problems': [f'板框未闭合（轮廓占比 {outline_ratio:.4f}，填充后 {body_ratio:.4f}），嘉立创平台无法生成仿真图与外形'],
-                'warnings': f['warnings'],
-                'zip_hygiene': f['zip_hygiene'],
-            }
 
-        # 2. 钻孔层（统一走 fab_facts 毫米坐标转标准 Gerber，彻底规避 Excellon 前导零歧义）
-        m_drill = tmp / 'm_drill.png'
-        synth_drl = tmp / 'synth_drill.gbr'
-        if write_synth_drill_gerber(vis['drill_holes'], synth_drl):
-            raster_gerber(gerbv_bin, [synth_drl], m_drill, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
-        else:
-            make_black(magick_bin, im_w, im_h, m_drill)
+        # 2. 钻孔层按跨层（通孔 vs 顶盲孔 vs 底盲孔 vs 内埋孔）分别打穿对应外表面，避免内层埋孔误穿外层铜皮/基材
+        def build_side_solid(holes_for_side, tag_side):
+            m_drl = tmp / f'm_drill_{tag_side}.png'
+            s_gbr = tmp / f'synth_drill_{tag_side}.gbr'
+            if write_synth_drill_gerber(holes_for_side, s_gbr):
+                raster_gerber(gerbv_bin, [s_gbr], m_drl, (x0_in, y0_in), (win_w_in, win_h_in), dpi)
+                dst_solid = tmp / f'm_solid_{tag_side}.png'
+                bool_op(magick_bin, m_body, m_drl, 'MinusSrc', dst_solid)
+                return dst_solid
+            return m_body
 
-        m_solid = tmp / 'm_solid.png'
-        bool_op(magick_bin, m_body, m_drill, 'MinusSrc', m_solid)
+        m_solid_top = build_side_solid(vis['drill_holes_top'], 'top')
+        m_solid_bot = build_side_solid(vis['drill_holes_bot'], 'bot')
 
         def layer_mask(key, tag_name):
             dst = tmp / f'm_{tag_name}.png'
@@ -759,7 +853,7 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
         render_side(
             magick_bin, im_w, im_h, theme, pad_hex,
             masks={
-                'solid': m_solid,
+                'solid': m_solid_top,
                 'outline': m_outline,
                 'cu': layer_mask('top_cu', 'top_cu'),
                 'mask': layer_mask('top_mask', 'top_mask'),
@@ -771,7 +865,7 @@ def generate_preview(src, out_png, substrate='auto', finish='enig', strict_zip=F
         render_side(
             magick_bin, im_w, im_h, theme, pad_hex,
             masks={
-                'solid': m_solid,
+                'solid': m_solid_bot,
                 'outline': m_outline,
                 'cu': layer_mask('bot_cu', 'bot_cu'),
                 'mask': layer_mask('bot_mask', 'bot_mask'),
