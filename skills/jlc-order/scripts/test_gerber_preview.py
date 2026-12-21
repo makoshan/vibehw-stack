@@ -306,9 +306,21 @@ def main():
             t / 'bp.png',
         )
         assert code_bp == 1 and any('FilePolarity' in p for p in info_bp['problems']), (code_bp, info_bp)
-        print(f'通过 12/12：Gerber X2 TF.FilePolarity,Positive 阻焊极性归一化验证（整图 RMSE={m_norm:.4f}）')
+        print(f'通过 12/13：Gerber X2 TF.FilePolarity,Positive 阻焊极性归一化验证（整图 RMSE={m_norm:.4f}）')
 
-    print('12/12 全部通过')
+        # 13. 反例 L：Excellon 固定循环铣圆 G32/G33 或镜像/阵列 M25/M70/M80 等未支持几何指令必须显式阻断（绝不漏孔或误打单孔）
+        for bad_tag, bad_drl in [
+            ('g32_after_g00', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG00X10.0Y6.0\nG32X15.0Y6.0A3.0\nM30\n'),
+            ('g32_bare', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nG32X15.0Y6.0A3.0\nM30\n'),
+            ('m80_mirror', b'M48\nMETRIC\nT1C1.000\n%\nG90\nT1\nM80\nX15.0Y6.0\nM30\n'),
+        ]:
+            bz = write_zip(t / f'{bad_tag}.zip', make_fpc_fixture(files_extra={'demo.drl': bad_drl}))
+            code_uc, info_uc = GP.generate_preview(bz, t / f'{bad_tag}.png', strict_zip=True)
+            assert code_uc == 1 and any('不支持的 Excellon' in p for p in info_uc['problems']), (bad_tag, code_uc, info_uc)
+            assert not (t / f'{bad_tag}.png').exists()
+        print('通过 13/13：Excellon 未支持固定循环/镜像指令（G32/G33/M80）正向白名单阻断')
+
+    print('13/13 全部通过')
     return 0
 
 

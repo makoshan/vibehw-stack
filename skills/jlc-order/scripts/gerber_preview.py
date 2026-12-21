@@ -148,6 +148,14 @@ def parse_excellon_toolpaths(text, name):
             if m.group(3) is not None:
                 int_dec = (len(m.group(3)), len(m.group(4)))
             continue
+        if u in ('M48',):
+            header = True
+            continue
+        if u in ('%', 'M95'):
+            header = False
+            continue
+        if u in ('M30', 'M00'):
+            break
         if u == 'M71':
             unit = 1.0
             continue
@@ -160,11 +168,6 @@ def parse_excellon_toolpaths(text, name):
         if u in ('ICI,OFF', 'G90'):
             incremental = False
             continue
-        if u in ('%', 'M95'):
-            header = False
-            continue
-        if u in ('M30', 'M00'):
-            break
 
         m = re.match(r'T0*(\d+)((?:[FSBHZ][\d.]+)*)C([\d.]+)', u)
         if m:
@@ -175,6 +178,8 @@ def parse_excellon_toolpaths(text, name):
         m = re.fullmatch(r'T0*(\d+)', u)
         if m:
             cur = m.group(1) if m.group(1) != '0' else None
+            continue
+        if header and re.match(r'(FMAT|VER|DETECT|ATC|FS|SBK)\b', u):
             continue
 
         if u == 'G05':
@@ -191,6 +196,11 @@ def parse_excellon_toolpaths(text, name):
             continue
         if u in ('M16', 'M17'):
             plunged = False
+            continue
+        if re.fullmatch(r'M0*(6|9|45|47)\b.*', u):
+            continue
+        if u.startswith('M'):
+            problems.append(f'{name}: 不支持的 Excellon M 指令 {u}，拒绝生成可能失真的预览掩模')
             continue
 
         g93 = re.match(r'G9[23](.*)', u)
@@ -243,6 +253,7 @@ def parse_excellon_toolpaths(text, name):
             continue
 
         body = u
+        unsupported_cmd = False
         while True:
             gm = re.match(r'G0*(\d+)(.*)', body)
             if not gm:
@@ -256,7 +267,7 @@ def parse_excellon_toolpaths(text, name):
             elif gcode in (1, 2, 3):
                 routing = True
                 interp = f'G0{gcode}'
-            elif gcode == 5:
+            elif gcode in (5, 81):
                 routing = False
                 plunged = False
                 interp = 'drill'
@@ -264,8 +275,20 @@ def parse_excellon_toolpaths(text, name):
                 incremental = False
             elif gcode == 91:
                 incremental = True
-            elif gcode in (41, 42):
-                problems.append(f'{name}: 不支持刀具半径补偿 G{gcode}，无法无损生成仿真掩模')
+            elif gcode in (4, 40):
+                pass
+            else:
+                problems.append(f'{name}: 不支持的 Excellon G 指令 G{gcode:02d}（{u}），拒绝生成可能失真的预览掩模')
+                unsupported_cmd = True
+                break
+        if unsupported_cmd:
+            continue
+
+        leftover = re.sub(r'[XYIJA][+-]?[\d.]+|\s+', '', body)
+        if leftover:
+            if not header:
+                problems.append(f'{name}: 未识别的 Excellon 指令 {u}，拒绝生成可能失真的预览掩模')
+            continue
 
         c = dict(re.findall(r'([XYIJA])([+-]?[\d.]+)', body))
         if 'A' in c:
@@ -717,6 +740,7 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir, dpi
                 parent[ra] = rb
 
     ext_seed = new_run()
+    touches_viewport_edge = False
     run_re = re.compile(b'\x00+|[^\x00]+')
     for y in range(h):
         row_bytes = bytes(pixels[y * w:(y + 1) * w])
@@ -725,10 +749,17 @@ def build_even_odd_body_mask(magick_bin, m_outline_png, m_body_png, tmp_dir, dpi
             s, e = m.start(), m.end()
             c = 0 if row_bytes[s] == 0 else 1
             rid = new_run()
-            if c == 0 and (y == 0 or y == h - 1 or s == 0 or e == w):
-                union(rid, ext_seed)
+            if y == 0 or y == h - 1 or s == 0 or e == w:
+                if c == 0:
+                    union(rid, ext_seed)
+                else:
+                    touches_viewport_edge = True
             cur.append((s, e, c, rid))
         rows_runs.append(cur)
+
+    if touches_viewport_edge:
+        make_black(magick_bin, w, h, m_body_png)
+        return 0.0, '板框超出视口边界（可能含阶梯重复 %SR 或坐标变换 %LM/%LR/%LS），拒绝输出裁切失真预览'
 
     # 2. 相邻行合并：白轮廓采用 8-连通（含对角接触 s2 <= e1 且 e2 >= s1），黑背景与黑白邻接采用 4-连通
     raw_bw_edges = []
