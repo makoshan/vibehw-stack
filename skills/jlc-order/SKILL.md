@@ -1,17 +1,17 @@
 ---
 name: jlc-order
-version: 0.1.6
+version: 0.2.0
 description: >-
-  在嘉立创（jlc.com / jlc-smt.com）下 PCB 打样单 + 经济型 SMT 贴片单的实操流程：先算价、出制造包、
-  网页下单、随单传 Gerber、进 SMT 传 BOM/坐标做匹配，停在付款前。来源：MAKO 手表载板 v0.16 第一次真实下单
-  （2026-09-16），v0.19D 新版页面与两次提交后返工（2026-09-26），含每一步的页面顺序、必填项、隐藏坑和文件格式。Use when: 用户说"打板/下单/贴片/嘉立创/
-  JLC/看价格/SMT 报价/出 Gerber 上传"，或问经济型贴片能不能做、换料费怎么算。前提是板子已过 pcb-autoroute
+  在嘉立创（jlc.com / jlc-smt.com）下 PCB 打样单 + 经济型/标准型 SMT 贴片单的实操流程：先算价、出纯 Gerber 制造包、
+  网页下单、随单传 Gerber、回读原件直出正反面实物仿真预览图、进 SMT 传 BOM/坐标做匹配，停在付款前。来源：MAKO 手表载板 v0.16 第一次真实下单
+  （2026-09-16），v0.19D 新版页面与两次提交后返工（2026-09-26），以及 12 笔跨状态订单与平台前端源码复核（2026-12-21），含每一步的页面顺序、必填项、隐藏坑和文件格式。Use when: 用户说"打板/下单/贴片/嘉立创/
+  JLC/看价格/SMT 报价/出 Gerber 上传"，或问经济型贴片能不能做、换料费怎么算、为什么订单没有实物仿真图预览。前提是板子已过 pcb-autoroute
   的 ROUTING_ONLY_PASS；付款、发票、地址永远由用户自己操作。同平台的 3D 打印外发（外壳/树脂件）见 jlc-3dp。
 ---
 
 # 嘉立创 PCB + SMT 下单
 
-一句话：**价格先在计价页拿到，制造包脚本一键出，网页下单是"先提交订单再传文件"，SMT 是 PCB 单的子流程，付款前停。**
+一句话：**价格先在计价页拿到，制造包脚本一键出纯 Gerber 平铺 zip，网页下单是"先提交订单再传文件"，未付款单平台列表恒无缩略图故必须随单直出本地 Gerber 正反面实物仿真图，SMT 是 PCB 单的子流程，付款前停。**
 
 ## 0. 下单前的门（不过不下）
 
@@ -39,7 +39,7 @@ description: >-
 **出包走 `scripts/fab_stage.sh`，不从工作区直出**：`fab_stage.sh [--review 工程目录] [--pin 板文件]... <提交> <输出根目录> -- <出包命令…>`；加 `--review` 时按该提交里的文件再跑一次 `review_gate.py check`，不是 current 且 ok 就拒。它先确认提交在 origin/main 上（不在就拒，先推送再 `git fetch`），`git archive` 到临时目录、在那里跑出包命令，命令把文件写进 `$FAB_OUT`（`<目标>.staging`）；命令失败或退出 0 却没出文件都算失败；成功后写 `SOURCE.json`（提交号、树号、每个输出文件 sha256；`--pin` 的源文件按 yuanli-band `host/fab_pin.py` 的 blob + sha256 格式记）再改名成 `fab-<YYYYMMDD>-<sha8>`，目标已存在就拒、不覆盖。下面的 `export_fab.sh` 这类脚本当作出包命令传进去，输出目录改读 `$FAB_OUT`。借自 Backplane `docs/design-review.md`「从提交出包」。
 
 `2.0/pcb/carrier/export_fab.sh <board>`：`kicad-cli pcb export gerbers`（F/B Cu、F Paste、F/B Silk、F/B Mask、Edge，`--use-drill-file-origin`）+ `export drill`（Excellon mm，PTH/NPTH 分开，含 map）+ `export pos --side front --exclude-dnp` + 从 design.json 生成 BOM（MPN 表手写在脚本里）。然后：
-- **上传 Gerber 用只含 Gerber/钻孔的平铺 zip**（11 个文件在根目录，不要子目录，不要把 pos/bom/json 塞进去）；带子目录的包 PCB 单能提交，但 SMT 2D 预览报"未检测到有效的 gerber / 未获取到PCB图形数据"。
+- **上传 Gerber 严守「纯 ASCII 标准 Gerber + 钻孔平铺 zip」**（所有光绘与钻孔文件直接平铺在 zip 根目录，**严禁建子目录，严禁把 `.pdf` 尺寸图、说明 `.txt`、`pos/bom/json`、`.step` 或中文文件名塞进上传 zip**；打包后跑 `python3 scripts/fab_facts.py <zip> --strict-zip` 退出 0）：带子目录或混入 `.pdf/.txt` 的包虽然裸板人工审单能收，但会触发平台后台自动转 Gerber 失败（弹窗报「您上传的PCB文件转Gerber暂未成功，下SMT时可能看不到仿真图」，SMT 2D 预览报「未检测到有效的 gerber / 未获取到PCB图形数据」，在线沉头孔/补强标记编辑器也会被锁在「当前功能仅支持有仿真图！」）。工艺公差与分选要求一律填进下单页「工程确认备注」文本框；确需发给工程师的尺寸 PDF 留在本地复核目录，仅在订单「工程文件交流」窗口单独发送。
 - 机器自检：Gerber job 8 层；PTH 孔数 = 过孔数 + 通孔焊盘数；pos 行数 = SMT 实装数；BOM 里焊线盘/模块/马达孔标 `not-smt`，DNP 标 DNP。
 - **BOM 的 Footprint 列写嘉立创的封装名**（0603 / 0805 / SOT-23-5 / TSSOP-20 / SC-70-6 / SMA(DO-214AC) / "SMD,P=0.5mm,卧贴"），不要写 KiCad 封装名，否则每行都弹"BOM填写的封装与选用不符"温馨提示（`export_fab.sh` 里有映射表）。
 - 匹配页每行最左的勾是"核对"，全选框勾掉没有 ⚠ 的行；带 ⚠ 的行（例：CAT4002 被当成 LED 提示"需要确认颜色"）看过提示后直接点那一行的勾也能勾上。全带 C 号时 17/17 一次过，没有任何封装/参数提示。勾完点"存档当前操作"，停在"备料完成，下一步"前。
@@ -96,7 +96,14 @@ description: >-
 
 提交完别看结算抽屉，去订单里看服务端存下来的值：
 1. **SMT 订单详情**（SMT 订单列表 → 该行「订单详情」）：费用明细里要有「极性费 ¥10」「确认DFM服务费 ¥3」，基本信息「订单备注」要是「人工确认极性」。如果是「嘉立创封装库」，说明极性存成了第 1 项（按嘉立创EDA库）。2026-09-26 根因：用 JS `label.click()` 选第 3 项，抽屉里单选框和总价（¥157.02）都变了，但提交上去的仍是默认值（订单 ¥147.02、备注"嘉立创封装库"）；换成 CDP 真实点击 radio 后才对。修法：该行「修改元件 → 开始修改」（原 SMT 单自动取消、库存保留 1 小时）→ 回匹配页「备料完成」→ 真实点击选极性 → 提交。**规则：影响钱和生产的选项一律真实点击，JS 点击只用来点不影响订单内容的按钮。**
-2. **SMT 页面右侧预览要有板子**（绿色 PCB 上摆着器件），不能只有一堆浮空器件。只有器件时，接口 `POST /api/smtOrder/smtBomResultView/v1/getWebFileSuccess` 会返回「PCB源文件中未检测到有效的gerber文件（注：不影响SMT下单）」。这个结果**跟着 PCB 单走**（换别的 `advanceOrderAccessId` 结果不变），所以是嘉立创对那一单 PCB 的 Gerber 解析没出结果，不是 SMT 这边的问题。2026-09-26 Y13：zip 和上一单成功的 Y12 逐文件同名、Gerber 指令集一致，排除了文件本身。修法：PCB 订单 →「更多操作 → ①重新上传文件下单」，传同一个 zip → 生成新单号（Y14），旧单自动取消（未付款无损失），**等新单审核通过后**再从新单「去下SMT订单」，预览就有板子了。为什么 Y13 没解析出来仍不知道：Y13 是 18 秒「系统自动审核」、进 SMT 时审核还没过，Y14 是 3 分钟人工审核、审核后才进 SMT。所以稳妥的顺序是**PCB 审核通过后再下 SMT**，不走「不等审核结果」。订单详情里的「暂无实物仿真图」不能当判断依据：Y14 解析成功后也这么显示，要以 SMT 预览或上面那个接口为准。
+2. **平台预览门控机制与「随单直出本地 Gerber 正反面实物仿真预览图」硬门禁**：
+   - **情形**：提交或更换 PCB/FPC 订单并停在未付款（待审核 / 审核通过待付款）后，用户在嘉立创订单列表（`pcbOrderList`）与详情弹窗总是看到「暂无实物仿真图」（纯裸板/FPC 单也不进 SMT 匹配页），无法在付款前肉眼核对板形、连接器朝向、阻焊开窗与 FPC 补强位置；或跟下 SMT 单时右侧 2D 预览只有浮空器件没有绿色板底。
+   - **规则**：
+     ① **认清嘉立创 `pcbOrderList` 状态硬门控，不为求列表缩略图盲目重下**：嘉立创订单列表前端组件硬编码 `isShowPicsUrl(item)` 仅在 **`orderStatus == 4`（生产中）或 `5`（已发货）**（列表另放行已生成生产追溯号 `traceProduceItemKeyId`）且后端回填 CAM 生产稿/人工拼板图（`pictureType===0 && pictureSite===0`）时才渲染 `showPicsUrl`；凡停在未付款阶段（`1` 待审核、`2` 已审核待付款）的订单，列表与详情弹窗 **100% 强制回退渲染占位灰图（`暂无实物仿真图`）**——这是平台前端状态门控，改 Gerber 扩展名或反复重传都不会让未支付列表出图。
+     ② **随单直出零信任正反面实物仿真图（硬门禁）**：每次向用户交付制造包、汇报已完成下单或换单（请用户核对或付款前），**必须对最终上传的 `.zip`（已提交订单优先从该行「下载工程文件」回读服务端实存的客户原件 `.zip`）运行 `python3 scripts/gerber_preview.py <zip> --out <预览.png>`**（自检 `scripts/test_gerber_preview.py`；支持自动识别 FPC 黄色覆盖膜沉金 / FR-4 各色阻焊、校验板框闭合防漏水、正面直视 + 背面水平翻板直视 Flip-X、露金开窗 vs 盖膜走线对比、钻孔穿透及 FPC 补强区半透明高亮），**在汇报中直接向用户展示该预览图**供逐个连接器核对「线从哪来、第 1 脚朝哪、补强在哪面」，严禁无预览图裸报单号。
+     ③ **跟下 SMT 单核右侧 2D 板底预览**：若继续下 SMT 单，须在 **PCB 审核通过（状态变「待付款」）后**再从该行进 SMT（勿点提交成功页的「不等审核结果，继续去下SMT订单」），且上传 zip 必须通过 `--strict-zip` 无子目录/无 `.pdf` 混包。若审核通过后 SMT 匹配页右侧仍只有器件无板底（`POST /api/smtOrder/smtBomResultView/v1/getWebFileSuccess` 报「未检测到有效的gerber文件」），先用 `fab_facts.py --strict-zip` 剔净杂文件，再走订单「更多操作 → ①重新上传文件下单」原子生成新单并等过审后重进 SMT。
+   - **证据**：2026-12-21 解析嘉立创 `pcbOrderList` 前端源码（`chunk 1911` `isShowPicsUrl` 状态码 `4/5` 硬判断与 `i(46940)` 占位图）并交叉核对同账号 12 笔历史订单——9 笔已发货硬板/软板在付款并完成 CAM 生产稿/人工拼板后展示带工艺边的生产稿仿真图（含此前未付时无图、发货后有图的 `Y14`），2 笔合并 SMT 软板因后端未回填 `pictureType=0` 发货后仍无图，3 笔未支付单（含已过市场审核待付款单）均恒显「暂无实物仿真图」且混入 `.pdf/.txt` 的送审包同步触发混包告警；`gerber_preview.py` 在 KiCad X2 圆弧双尾软板（`066c4f85`）与嘉立创 EDA 异形多翼软板（`aea48853`）真包上均一次出图，并通过缺板框、三边未闭合板框与 `--strict-zip` 子目录/PDF 混包 4 组正反例自检（结合 2026-09-26 `Y13→Y14` SMT 预览排障实测）。
+   - **置信**：高（平台前端源码 + 12 笔跨状态实单回读 + 双 EDA 真包光绘重建与必败反例全闭环）。
 3. **PCB 订单详情对文件实测值**：上传前对要传的 zip 跑 `scripts/fab_facts.py <zip> --bom jlc_smt_bom.csv --cpl jlc_smt_cpl.csv --out fab_facts.json`（从 Gerber/钻孔本身量铜层数、外形包络、最小镀铜孔、镀铜/非镀铜孔数、槽孔数、正反钢网焊盘数，并列出 BOM/CPL 对不上的位号；有问题退出 1），并核最终 `GTP/GBP` 钢网层在全部 DNP / 手焊排针焊盘处为 `0` 开窗、未塞孔散热焊盘为分块网格开窗、贴片铜皮与镀铜钻孔圆无意外相交（见 `pcb-design` 阶段 8）。提交后订单详情里的**层数、尺寸、最小孔、孔数逐项对这张表**，不对就停下查是填错还是传错文件；**板厚、颜色、表面处理、铜厚这类文件里没有的，照下单选项核**。尺寸是板框中心线包络，拼板单要对拼板 zip 量出来的数。嘉立创EDA 的 `PTH_Through.DRL` 已含 `PTH_Through_Via.DRL` 的过孔，脚本按坐标去重，表里有「跨文件重复孔」一行。做法借自 Backplane `order/fabsrv/analysis.py`；自检 `scripts/test_fab_facts.py`。2026-11-10 阳性对照：D20N 包与 pcbnew 实量逐项相同（4 层、43.10×36.50、0.300、镀铜孔 266、钢网 305/222）；嘉立创EDA 主控 R4U3 包 4 层、43.10×36.50、0.300、BOM 46 行 110 位号 = CPL 110，与 README 相同。
 
 ## 4b. 取消重下（改版后换文件）
@@ -106,13 +113,15 @@ description: >-
 - **PCB/FPC 与 SMT 为「`(合并合同)`」时，引导用户从「SMT 订单列表」勾选合并支付**：在 SMT 列表勾选合并支付会自动把关联的裸板单（如 `Y49`/`Y50`）一并结清；若去 PCB 订单列表单独勾选裸板支付，会漏付 SMT 贴片单。
 - **未付款单换改版 Gerber 分清三个相似入口，且压缩包名在 `.zip` 前禁带额外英文句点。** 情形：对未付款的 PCB/FPC 单替换改版 Gerber，列表组件同时存在 `orderNewlyFileInitUnion`（`①重新上传文件下单 → submitOrderNewFile`）、`directRefundOrReplaceFileToNew`（`submitOrderReplaceFile`）与 `addSameThchnicsOrder`（`下相同工艺订单`）。规则：① 未付款单同工艺换文件一律走 **`orderNewlyFileInitUnion`（`submitOrderNewFile`）**，服务端原子创建新单号并自动取消旧未付单，完整保留原单 `1×1` 帮拼四边工艺边备注、`先贴补强,后SMT`、`0.20 mm PI 补强` 及审图后的 `EDA文件优惠 -¥50`；② **禁调**已退款单专用的 `submitOrderReplaceFile`（未付款调必报「不存在替换文件的退款单」），也**不走** `下相同工艺订单`（明示丢弃原单备注与拼板要求）；③ 上传文件名把版本号小数点改为下划线（如 `*-R3_1-Gerber.zip`），防展示按首个句点截断。证据：2026-11-23 两款双面 5 片软板改版换单实测验证 `submitOrderReplaceFile` 拒收与 `orderNewlyFileInitUnion` 原子换单，两单服务端详情回读帮拼备注、PI 补强与 `-¥50` EDA 优惠 100% 保留。置信：高（前端方法源码与两单服务端回读互证）。
 
-## 5. 记账
+## 5. 记账与交付清单
 
-订单参数、报价、`customerOrderAssessId`、上传了什么、停在哪一步，写进项目 HANDOFF；未付款的单要写明"待审核、未付款"。
+订单参数、报价、`customerOrderAssessId`、上传了什么（含文件 SHA-256 前缀）、**由上传/回读原件 zip 直出的正反面实物仿真预览图路径（`scripts/gerber_preview.py`）**、停在哪一步，写进项目 HANDOFF 并在对话中直接展示预览图；未付款的单要写明"待审核、未付款"。
 
 ## 已知坑
 
-- SMT 预览只有器件、没有板子 = 这张 PCB 单的 Gerber 解析缺失，文件没问题；用「重新上传文件下单」重来（4a-2）。
+- **未付款的 PCB/FPC 订单在嘉立创订单列表与详情弹窗 100% 恒显「暂无实物仿真图」**：前端硬锁 `orderStatus == 4/5`（生产中/已发货）才渲染生产稿缩略图，并非 Gerber 损坏；Agent 必须用 `scripts/gerber_preview.py` 从上传/回读 zip 生成正反面实物仿真图随单展示给用户核对（4a-2）。
+- **上传 Gerber zip 混入 `.pdf`、说明 `.txt` 或子目录** = 裸板人工能审但后台自动转 Gerber 失败，丢 SMT 2D 板底预览与在线编辑器；上传前必跑 `scripts/fab_facts.py <zip> --strict-zip`（§2、4a-2）。
+- SMT 预览只有器件、没有板子 = 这张 PCB 单进 SMT 太早或 Gerber 解析缺失；先过 `--strict-zip`，再用「①重新上传文件下单」等 PCB 过审后再进 SMT（4a-2）。
 - 结算抽屉显示的价格 ≠ 服务端存下的选项；提交后去订单详情核「极性费 / 订单备注」（4a-1）。
 
 - 尺寸单位是 CM，数量是下拉不是输入。

@@ -438,9 +438,42 @@ def refs_check(bom, cpl):
 
 # ---------------------------------------------------------------- 汇总
 
-def facts(src, bom=None, cpl=None):
+def check_zip_hygiene(files, is_zip=False):
+    """检查上传嘉立创压缩包的目录层级与混入杂项；返回问题列表。"""
+    jlc_native_meta = {'pcb下单必读.txt', 'flyingprobetesting.json', 'jlcpcb.json'}
+    bad_doc_ext = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.step', '.stp',
+                   '.glb', '.stl', '.3mf', '.kicad_pcb', '.kicad_sch', '.kicad_pro', '.md', '.png', '.jpg', '.svg'}
+    issues = []
+    nested = [n for n in files if '/' in n.strip('/')]
+    if is_zip and nested:
+        issues.append(f'压缩包含子目录文件（{nested[0]} 等 {len(nested)} 个），嘉立创 SMT 预览会报未检测到有效 Gerber，须平铺在根目录')
+    extra_docs, non_ascii = [], []
+    for name in sorted(files):
+        base = name.rsplit('/', 1)[-1]
+        low = base.lower()
+        if low in jlc_native_meta or low.endswith('.gbrjob'):
+            continue
+        ext = ('.' + low.rsplit('.', 1)[-1]) if '.' in low else ''
+        if ext in bad_doc_ext or (ext == '.txt' and not is_excellon(name, text_of(files[name]))):
+            extra_docs.append(base)
+        if is_zip and not base.isascii():
+            non_ascii.append(base)
+    if is_zip and extra_docs:
+        issues.append(f'压缩包混入非 Gerber/钻孔文件（{", ".join(extra_docs[:5])}），易触发嘉立创转 Gerber 失败并丢失 SMT/在线预览，公差说明请填下单页工程备注')
+    if is_zip and non_ascii:
+        issues.append(f'压缩包含非 ASCII 文件名（{", ".join(non_ascii[:5])}），建议改为纯英文 ASCII 文件名防平台解析乱码')
+    return issues
+
+
+def facts(src, bom=None, cpl=None, strict_zip=False):
+    is_zip = Path(src).is_file() and zipfile.is_zipfile(src)
     files = load_files(src)
     problems, warnings = [], []
+    hygiene_issues = check_zip_hygiene(files, is_zip=is_zip)
+    if strict_zip:
+        problems += hygiene_issues
+    else:
+        warnings += hygiene_issues
     copper, outline, paste = {}, None, {'top': 0, 'bottom': 0}
     used = {'copper': [], 'outline': [], 'paste': [], 'drill': []}
     all_holes = []
@@ -553,7 +586,8 @@ def facts(src, bom=None, cpl=None):
     out = dict(source=str(src), copper_layers=n_cu,
                copper_files=sorted(used['copper']), outline=size, outline_files=sorted(used['outline']),
                drill=drill, drill_files=sorted(used['drill']),
-               paste_pads=paste, paste_files=sorted(used['paste']))
+               paste_pads=paste, paste_files=sorted(used['paste']),
+               zip_hygiene=hygiene_issues)
     if bom or cpl:
         if not (bom and cpl):
             raise ValueError('核位号要同时给 --bom 和 --cpl')
@@ -599,9 +633,10 @@ def main(argv=None):
     ap.add_argument('--bom')
     ap.add_argument('--cpl')
     ap.add_argument('--out', help='写 JSON')
+    ap.add_argument('--strict-zip', action='store_true', help='将压缩包内子目录、PDF/TXT 混包与非 ASCII 文件名升格为阻断错误（退出 1）')
     a = ap.parse_args(argv)
     try:
-        f = facts(a.src, a.bom, a.cpl)
+        f = facts(a.src, a.bom, a.cpl, strict_zip=a.strict_zip)
     except (OSError, ValueError, zipfile.BadZipFile) as e:
         print('读不了：', e, file=sys.stderr)
         return 2
