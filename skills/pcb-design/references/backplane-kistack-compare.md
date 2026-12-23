@@ -49,3 +49,19 @@
 
 
 移植时的事故（2026-11-10）：做第 2 条的 Spark 作业，自检把 pid「1」喂给老版 `offload.sh --kill`，执行了 `kill -- -1`，Spark 上 mako 名下所有进程被杀，用户服务靠 systemd linger 自动拉起。之后测杀进程的路径只许用假 kill；Spark 上 unshare 不可用。另外，Mac 自带的 bash 3.2 在 UTF-8 locale 下会把 `$x（` 里的全角字节读成变量名，`fab_stage.sh` 和 `daily-reflect.sh` 改成了 `${x}` 写法。
+
+---
+
+## 二次增量对照（2026-12-23，Backplane 980bfad → 69730fe2aa，+4547 提交；KiStack → 58081a5bdf）
+
+上游在 43 天内从旧 JS 树全量重写为原生 Rust Hub（`native/host`）+ GPUI 客户端，并新增 Lean 4 形式化几何同构核（`formal/gerber_iso/`，1576 行无 `sorry` 证明）。跳过 0.45.0 已落地的 14 项后，增量评估与吸收结果如下：
+
+| # | 新增机制 | 上游出处（`69730fe2aa`） | 对我们的价值与落地去向 |
+|---|---|---|---|
+| 15 | **Gerber → 网表整数纳米晶格同构核验**：在 ℤ²（nm）上将各层铜图元（`Cap`/`Poly`/`Clip`，含 `%LPC*%` 负片挖空与孔径宏）及镀铜钻孔桶提取为精确连通分量，用接触见证点与 Farkas 半平面分离证书核验焊盘连通划分与网表 1:1 双射同构（上游 12 组故障注入中 25 µm 像素对比漏掉 8 组亚像素铜丝/细缝/NPTH 错孔，纳米核 12/12 全检出；跳线 `TO.C` 仅限本器件内部焊盘局部合并） | `formal/gerber_iso/`、`native/host/src/kicad/gerber/iso_verify.rs`、`docs/CERTIFIED_GERBER_NETLIST_BENCHMARK.md` | **已移植**：`skills/jlc-order/scripts/gerber_netlist_check.py`（补 KiCad 10 `RoundRect`/`RotRect`/`FreePoly`/`Thermal` 宏与无 X2 包的 `--d356` 物理坐标锚定，未知指令失败闭合判 `INCONCLUSIVE`；配 `test_gerber_netlist_check.py` 9 组正反例及 4 层 10.5 万铜原子真板双模式验证） |
+| 16 | **SolidCraft MCP 代理护栏**：`run_script` 只读探查传 `dry_run: true` 防脏写；设 `SOLIDCRAFT_MCP_ALL_TOOLS=1` + `--compact`；`--connect` 控制令牌只走 `SOLIDCRAFT_CONTROL_TOKEN` 环境变量禁进 `argv`，崩溃重拉只重试只读调用；写前存项目外本机检查点（留 24 份），同参连败 3 次熔断换路 | `docs/SOLIDCRAFT-AGENTS.md`、`native/host/src/agents/solidcad.rs` | **已收录**：`references/solidcraft-mcp.md` §B |
+| 17 | **审板分层（确定性 `checks` vs 带手册页码 `judged`）、重导 Gerber 对账与双面 Fiducial**：复审 `mfg/` 包时用当前 `kicad-cli` 重导缓存逐层比对防忘重导旧包；双面贴片板强制查光学定位点与正反 CPL 漏件；大模型审手册引脚单列 `judged`（必填手册页码与置信度），永不静默混入确定性检查 | `docs/design-review.md`、`native/host/src/review/{checks,judged}.rs` | **已收录**：确定性/灰区隔离已在 `vibehw-stack` §2 六态仲裁落地；重导对账与双面 Fiducial 补入 `references/kicad-ai-review.md` |
+| 18 | **2159 份会话审计三类高频失误与定制分支填铜漏检警示**：Agent 常手写/`sed` 硬改 `sym/fp-lib-table` 猜插件名，或标题栏写 `JLC04161H-7628` 却留默认对称叠层；另上游私有分支 `bp.10..bp.12` 曾出现 DRC 漏检填铜内异网走线短路，需调官方稳定版 `KiCad 10.0.x` 做二审（`stockdrc.rs`） | `docs/kicad-ipc-llm-audit.md`、`docs/design-review.md`（`review/stockdrc.rs`） | **已收录 + 反证边界**：禁手拼库表与核实 `(setup (stackup ...))` 补入 `references/kicad-ai-review.md`；`bp.10..12` 填铜漏检反证我们不换第三方 nightly 分支、坚持官方稳定版 `KiCad 10.0.x` + 终包 Gerber 同构校验的取舍正确 |
+| 19 | **测试/副本态外发默认拒绝（`COPY-GUARD`）与蜂群防空转纯函数守卫（`rooms::guard`）**：副本态单一开关默认拒绝写正式用户目录、起网络/Shell 子进程与自动续跑中断会话；共享房间用 `rate / chatter / circular / idle / budget` 替代死板跳数上限，空转帖标 `held` 停唤醒，跨机文件锁带租约提前挂起 | `docs/COPY-GUARD.md`、`docs/SWARM.md` | **已收录**：`references/rules-detailed.md` §1/§2 与 `references/agent-comms.md` |
+
+仍不借：安装 Backplane 客户端或 `10.99.0-bp.17` 私有 KiCad 分支；`BOT-MEMORY-TREE` 常驻机器人无限上下文树（有状态聊天服务专用，不进无状态技能文件）；云端多账号额度池自动轮换与内置下单服务器。
