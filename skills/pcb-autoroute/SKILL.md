@@ -29,7 +29,7 @@ description: >-
 | 4 | `verify_board.py`：逐焊盘核对网名、列未放置器件、原生 DRC | `board-check.json` | `ROUTING_ONLY_PASS` |
 | 5 | 工艺复核（见下） | README/verification.json 里的未决项 | 人判断，不自动通过 |
 
-**改板留快照**：改板脚本开始时和每步之后都调 `scripts/snap.sh <板目录> "<这步做了什么>"`，把 .kicad_pcb/sch/pro/dru 提交到板目录下的旁路仓库 `.history.git`（项目主仓库 git status 看不到，`git clean -x` 会删掉它；拷来的、不是本机建的 `.history.git` 会被挪开另建，不在上面跑 git）；`snap.sh --log <板目录>` 看历史，`--show <版本> <文件> <板目录>` 取回旧版。D17 补的丝印没提交就丢了，这一步就是防这个。借自 Backplane `agents/hist.rs`；自检 `bash scripts/test_snap.sh`。`scripts/tidy/` 的 run.sh、fixloop.sh、rr_loop.sh 已在开头和结尾自动调（快照失败只提示不挡）；项目自己的 finish 脚本要自己加。
+**改板留快照**：改板脚本开始时和每步之后都调 `scripts/snap.sh <板目录> "<这步做了什么>"`，把 .kicad_pcb/sch/pro/dru 提交到板目录下的旁路仓库 `.history.git`（项目主仓库 git status 看不到，`git clean -x` 会删掉它；拷来的、不是本机建的 `.history.git` 会被挪开另建，不在上面跑 git）；`snap.sh --log <板目录>` 看历史，`--show <版本> <文件> <板目录>` 取回旧版。D17 补的丝印没提交就丢了，这一步就是防这个；自检 `bash scripts/test_snap.sh`。`scripts/tidy/` 的 run.sh、fixloop.sh、rr_loop.sh 已在开头和结尾自动调（快照失败只提示不挡）；项目自己的 finish 脚本要自己加。
 
 **ROUTING_ONLY_PASS ≠ 可打样。** 天线禁布、机械堆叠、额定值、声路、光窗这些 DRC 看不见的东西，永远列在"未决项"里，谁也不能拿 DRC 0 冒充制造就绪。iterxAI 的措辞是 "result preserved for editing; manufacturing issues remain in Problems"——同一态度。
 

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""外部回稿 / 嘉立创专业版 (.epro2 / .epro) 原理图与网表五类 ERC=0 高频盲点审计工具。
+"""原理图与网表（.epro2 / .epro / .kicad_pcb）ERC=0 高频盲点审计工具。
 
-原生 ERC=0 只检查未连脚与电源标志冲突，抓不出以下五类真实致命硬件错误：
+原生 ERC=0 只检查基础引脚类型与电源标志冲突，抓不出以下九类真实硬件错误：
   1. multi_afe_biasout_short  : 多片 ADS1298/1299 级联时，多颗芯片的 BIASOUT (pin 63) 经低阻 (<1 kΩ) 并联在同一右腿驱动网互顶
   2. afe_vcap3_wrong_return   : 双极性供电 (±2.5V) 下，ADS1298/1299 第 55 脚 VCAP3 去耦电容误回 AGND/GND 而非 AVSS (-2.5V)
   3. skin_tvs_before_resistor : 贴肤电极座信号脚未先经 >=10 kΩ 限流电阻就直接挂 TVS/二极管到数字 GND（故障态正向导通零阻灌人）
   4. ch340_3v3_v3_unstrapped  : CH340N/C/G 在 3.3V 供电下，V3 脚仅接退耦电容到地、漏短接 3.3V 导致枚举失败
   5. nrf52840_dcc_inductor_nh : nRF52840 片内 DC-DC (DCC) 主电感误用 nH 级 (<1 uH，如把 10uH 写成 10nH)
+  6. two_pin_same_net_short   : 两脚无源件/二极管（非 0Ω 跳线/DNP）两脚落在同一网络（常见于供电轨误短地）
+  7. usb_c_cc_shorted / usb_c_cc_missing_resistor : USB-C 座 CC1/CC2 短接同网，或 CC 脚悬空缺 Rp/Rd 下拉/上拉
+  8. single_pin_named_net     : 有名信号/电源网络全板仅连 1 个器件引脚（疑似漏连或网络名拼错的悬空标签）
+  9. near_duplicate_net_name  : 大小写不同或单字符拼写近似的有名网络（至少一侧引脚数 <=2，排除标准 P/N、数字通道对）
 
 用法：
-  python3 erc_blindspot_audit.py <project.epro2 | project.epro> [--json out.json]
+  python3 erc_blindspot_audit.py <project.epro2 | project.epro | board.kicad_pcb> [--json out.json]
   python3 erc_blindspot_audit.py --self-test
 """
 from __future__ import annotations
@@ -42,6 +46,10 @@ def parse_resistor_ohms(text: str) -> float | None:
     if m_yc:
         mul = {"R": 1.0, "K": 1e3, "M": 1e6}[m_yc.group(2)]
         return float(m_yc.group(1)) * mul
+    m_inline = re.search(r"(?<![A-Z0-9])([0-9]+)([RKM])([0-9]+)(?![A-Z0-9])", s)
+    if m_inline:
+        whole, scale, fraction = m_inline.groups()
+        return float(f"{whole}.{fraction}") * {"R": 1, "K": 1e3, "M": 1e6}[scale]
     m = re.search(r"(?<![A-Z0-9])([0-9]+(?:\.[0-9]+)?)\s*([KMR]?)(?![A-Z0-9])", s)
     if m and (m.group(2) or "Ω" in text or "OHM" in text.upper()):
         val = float(m.group(1))
@@ -79,7 +87,94 @@ def load_netlists(path: Path) -> list[dict]:
         return _load_epro2(path)
     if suf == ".epro":
         return _load_epro(path)
+    if suf == ".kicad_pcb":
+        return _load_kicad_pcb(path)
     raise ValueError(f"不支持的工程格式: {path}")
+
+
+def _load_kicad_pcb(path: Path) -> list[dict]:
+    """轻量解析 .kicad_pcb 顶层 (footprint ...) 的位号、值与各焊盘网络。"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    comps = {}
+    i, n = 0, len(text)
+    while True:
+        idx = text.find("(footprint ", i)
+        if idx < 0:
+            break
+        depth, j, in_str, esc = 0, idx, False, False
+        while j < n:
+            ch = text[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+            j += 1
+        block = text[idx:j]
+        i = j
+        m_ref = re.search(r'\((?:property\s+"Reference"|fp_text\s+reference)\s+"([^"]+)"', block)
+        if not m_ref:
+            continue
+        ref = m_ref.group(1)
+        m_val = re.search(r'\((?:property\s+"Value"|fp_text\s+value)\s+"([^"]+)"', block)
+        m_fp = re.match(r'\(footprint\s+"([^"]+)"', block)
+        desc = " | ".join(x for x in (m_val.group(1) if m_val else "", m_fp.group(1) if m_fp else "") if x)
+        pads = {}
+        for pm in re.finditer(r'\(pad\s+"([^"]*)"[^\n]*(?:\n[^\n]*)*?\(net\s+\d+\s+"([^"]*)"\)', block):
+            pnum, pnet = pm.group(1), pm.group(2)
+            if pnum:
+                pads[pnum] = pnet
+        # 兜底：单行或多行逐个 pad 块精确提取，防止跨 pad 贪婪匹配
+        pads_exact = {}
+        pk = 0
+        while True:
+            pidx = block.find("(pad ", pk)
+            if pidx < 0:
+                break
+            pd, pj, ps, pe = 0, pidx, False, False
+            while pj < len(block):
+                c = block[pj]
+                if ps:
+                    if pe:
+                        pe = False
+                    elif c == "\\":
+                        pe = True
+                    elif c == '"':
+                        ps = False
+                else:
+                    if c == '"':
+                        ps = True
+                    elif c == "(":
+                        pd += 1
+                    elif c == ")":
+                        pd -= 1
+                        if pd == 0:
+                            pj += 1
+                            break
+                pj += 1
+            pblk = block[pidx:pj]
+            pk = pj
+            pmn = re.match(r'\(pad\s+"([^"]*)"', pblk)
+            if not pmn or not pmn.group(1):
+                continue
+            pnet_m = re.search(r'\(net\s+\d+\s+"([^"]*)"\)', pblk)
+            pads_exact[pmn.group(1)] = pnet_m.group(1) if pnet_m else ""
+        attrs = re.search(r"\(attr\s+([^()]*)\)", block)
+        comps[ref] = {"ref": ref, "desc": desc, "pads": pads_exact or pads,
+                      "dnp": bool(attrs and "dnp" in attrs.group(1).split())}
+    return [{"board": path.name, "components": comps}]
 
 
 def _load_epro2(path: Path) -> list[dict]:
@@ -369,10 +464,173 @@ def audit_board(board_doc: dict) -> list[dict]:
                     "detail": f"{ref} DCC 链路最大电感仅 {max(v[2] for v in ind_uh_values):.4f} uH (<1 uH)，疑似将 10uH 误填为 nH",
                 })
 
+    def is_unpopulated(component):
+        desc = component["desc"].upper()
+        fields = {field.strip() for field in desc.split("|")}
+        return (component.get("dnp", False) or "NC" in fields
+                or bool(re.search(r"(?<![A-Z0-9])(?:DNP|NO_POP)(?![A-Z0-9])", desc)))
+
+    # 6. 两脚无源件/二极管两端同网短路（排除 0Ω 跳线、DNP 与网桥）
+    for ref, c in comps.items():
+        if not re.match(r"^(?:R|C|L|D|LED|FB)\d", ref, re.IGNORECASE):
+            continue
+        du = c["desc"].upper()
+        if is_unpopulated(c) or any(k in du for k in ("NETTIE", "NET_TIE", "JUMPER")):
+            continue
+        if ref.upper().startswith("R"):
+            ohms = parse_resistor_ohms(c["desc"])
+            if ohms is not None and ohms == 0.0:
+                continue
+        non_empty = [n for n in c["pads"].values() if n]
+        if len(c["pads"]) == 2 and len(non_empty) == 2 and non_empty[0] == non_empty[1]:
+            findings.append({
+                "rule": "two_pin_same_net_short",
+                "severity": "error",
+                "component": ref,
+                "net": non_empty[0],
+                "detail": f"两脚器件 {ref} ({c['desc']}) 两端均接在同一网络 {non_empty[0]}，疑似被短接或供电轨误短地",
+            })
+
+    # 7. 识别可从网表确认的 Rp/Rd 支路或标明用途的端口控制器。
+    def cc_termination_visible(cc_net, peer_ref, peer_pin):
+        peer = comps[peer_ref]
+        if is_unpopulated(peer):
+            return False
+        desc = peer["desc"].upper().replace("_", "-")
+        if ("CONTROLLER" in desc and any(mark in desc for mark in ("USB PD", "USB-PD", "TYPE-C", "USB-C"))
+                and not any(mark in desc for mark in ("ESD", "TVS"))):
+            return True
+        if not peer_ref.upper().startswith("R") or len(peer["pads"]) != 2:
+            return False
+        ohms = parse_resistor_ohms(peer["desc"])
+        if ohms is None or ohms <= 0:
+            return False
+        other_net = next(net for pin, net in peer["pads"].items() if pin != peer_pin)
+        rail = other_net.rsplit("/", 1)[-1].upper()
+        return other_net != cc_net and bool(re.match(
+            r"^(?:[ADPS]?GND(?:$|[_-])|V(?:DD|CC|BUS|IN)|[+]?(?:[0-9]+V(?:[0-9]+)?)(?:$|[_-]))", rail
+        ))
+
+    for ref, c in comps.items():
+        desc = c["desc"].upper().replace("_", "-")
+        receptacle = "PLUG" not in desc and any(mark in desc for mark in ("TYPE-C", "USB-C", "USBC"))
+        cc1_nets = {n for p, n in c["pads"].items() if n and ("CC1" in n.upper() or (receptacle and p.upper() == "A5"))}
+        cc2_nets = {n for p, n in c["pads"].items() if n and ("CC2" in n.upper() or (receptacle and p.upper() == "B5"))}
+        if not (cc1_nets or cc2_nets):
+            continue
+        if not ref.upper().startswith(("J", "USB", "CN", "P", "CON")):
+            continue
+        overlap_cc = cc1_nets & cc2_nets
+        if overlap_cc:
+            findings.append({
+                "rule": "usb_c_cc_shorted",
+                "severity": "error",
+                "connector": ref,
+                "net": sorted(overlap_cc)[0],
+                "detail": f"USB-C 连接器 {ref} 的 CC1 与 CC2 短接在同一网络 {sorted(overlap_cc)[0]}，接带 E-Marker 线缆会断电",
+            })
+        for cc_net in sorted(cc1_nets | cc2_nets):
+            peers = [(r, p) for r, p in by_net.get(cc_net, []) if r != ref]
+            if not any(cc_termination_visible(cc_net, peer_ref, peer_pin) for peer_ref, peer_pin in peers):
+                findings.append({
+                    "rule": "usb_c_cc_missing_resistor",
+                    "severity": "warning" if peers else "error",
+                    "connector": ref,
+                    "net": cc_net,
+                    "detail": f"USB-C 连接器 {ref} 的 {cc_net} 未识别到通向电源或地的端接电阻，也未识别到端口控制器，请核对原理图和器件手册",
+                })
+
+    # 8. 有名网络全板仅连 1 个器件引脚（单岛悬空标签 / 拼错网络名）
+    def _is_auto_or_ignored_net(nname: str) -> bool:
+        nu = nname.upper()
+        if nu in ("GND", "AGND", "DGND", "PGND", "NC", "DNC", "UNCONNECTED"):
+            return True
+        if nname.startswith(("$", "Net-(", "unconnected-", "N$")):
+            return True
+        return False
+
+    user_nets = [nm for nm in by_net if not _is_auto_or_ignored_net(nm)]
+    for nm in sorted(user_nets):
+        pins = by_net[nm]
+        if len(pins) == 1:
+            only_ref, only_pin = pins[0]
+            if re.match(r"^(?:TP|H|MH|FID|NT)\d*", only_ref, re.IGNORECASE):
+                continue
+            findings.append({
+                "rule": "single_pin_named_net",
+                "severity": "error",
+                "net": nm,
+                "pin": f"{only_ref}.{only_pin}",
+                "detail": f"有名网络 {nm} 全板仅连 1 脚 ({only_ref}.{only_pin})，疑似悬空标签、漏连或拼写错误",
+            })
+
+    # 9. 近似重名网络拼写检查（大小写不同，或至少一侧引脚数 <=2 且非标准差分/通道/收发对的单字符拼写差）
+    pair_exempt = {
+        frozenset(("P", "N")), frozenset(("A", "B")), frozenset(("I", "O")),
+        frozenset(("R", "T")), frozenset(("H", "L")), frozenset(("M", "S")),
+        frozenset(("X", "Y")), frozenset(("U", "D")),
+    }
+
+    def _is_typo_pair(a: str, b: str) -> bool:
+        if a.lower() == b.lower() and a != b:
+            return True
+        if len(a) < 5 or len(b) < 5 or abs(len(a) - len(b)) > 1:
+            return False
+        if min(len(by_net[a]), len(by_net[b])) > 2:
+            return False
+        if len(a) == len(b):
+            diffs = [(ca, cb) for ca, cb in zip(a, b) if ca != cb]
+            if len(diffs) == 1:
+                ca, cb = diffs[0]
+                if ca.isdigit() and cb.isdigit():
+                    return False
+                if frozenset((ca.upper(), cb.upper())) in pair_exempt:
+                    return False
+                return True
+            if len(diffs) == 2:
+                # 相邻两字母对调（如 UART_TXD vs UART_TDX）
+                idxs = [k for k, (ca, cb) in enumerate(zip(a, b)) if ca != cb]
+                if idxs[1] == idxs[0] + 1 and a[idxs[0]] == b[idxs[1]] and a[idxs[1]] == b[idxs[0]]:
+                    return True
+            return False
+        short_s, long_s = (a, b) if len(a) < len(b) else (b, a)
+        i = j = mismatches = 0
+        extra_ch = ""
+        while i < len(short_s) and j < len(long_s):
+            if short_s[i] == long_s[j]:
+                i += 1
+                j += 1
+            else:
+                mismatches += 1
+                extra_ch = long_s[j]
+                j += 1
+                if mismatches > 1:
+                    return False
+        if j < len(long_s):
+            extra_ch = long_s[j]
+        # 排除末尾纯数字编号（如 LED vs LED1）或常见后缀 _N/_P
+        if extra_ch.isdigit() and long_s.endswith(extra_ch) and len(by_net[a]) >= 2 and len(by_net[b]) >= 2:
+            return False
+        return True
+
+    sorted_u = sorted(user_nets)
+    for idx_a in range(len(sorted_u)):
+        for idx_b in range(idx_a + 1, len(sorted_u)):
+            na, nb = sorted_u[idx_a], sorted_u[idx_b]
+            if _is_typo_pair(na, nb):
+                findings.append({
+                    "rule": "near_duplicate_net_name",
+                    "severity": "warning",
+                    "nets": [na, nb],
+                    "detail": f"网络名 {na} ({len(by_net[na])} 脚) 与 {nb} ({len(by_net[nb])} 脚) 高度近似，疑似拼写错误导致断网",
+                })
+
     return findings
 
 
 def run_selftest() -> int:
+    import tempfile
+
     bad_board = {
         "board": "selftest_v10_bad",
         "components": {
@@ -385,9 +643,16 @@ def run_selftest() -> int:
             "FPC1": {"ref": "FPC1", "desc": "AFC01-S20FCC", "pads": {"2": "INP13_RAW", "10": "RLDOUT"}},
             "D1": {"ref": "D1", "desc": "SOD-882 TVS", "pads": {"1": "INP13_RAW", "2": "GND"}},
             "U14": {"ref": "U14", "desc": "CH340N", "pads": {"5": "VDD_3V3", "8": "CH_V3", "3": "GND"}},
-            "U4": {"ref": "U4", "desc": "nRF52840-QIAA", "pads": {"B3": "DCC_NET"}},
+            "C90": {"ref": "C90", "desc": "100nF", "pads": {"1": "CH_V3", "2": "GND"}},
+            "U4": {"ref": "U4", "desc": "nRF52840-QIAA", "pads": {"B3": "DCC_NET", "A1": "VDD_3V3", "A2": "UART_TXD"}},
             "L3": {"ref": "L3", "desc": "15nH", "pads": {"1": "DCC_NET", "2": "DCC_MID"}},
             "L2": {"ref": "L2", "desc": "10nH", "pads": {"1": "DCC_MID", "2": "DEC4_6"}},
+            "C91": {"ref": "C91", "desc": "100nF", "pads": {"1": "DEC4_6", "2": "GND"}},
+            # 新增规则 6-9 反例
+            "C99": {"ref": "C99", "desc": "100nF", "pads": {"1": "GND", "2": "GND"}},
+            "J9": {"ref": "J9", "desc": "TYPE-C-16P", "pads": {"A5": "USB_CC1", "B5": "USB_CC1"}},
+            "R98": {"ref": "R98", "desc": "10kΩ", "pads": {"1": "UART_TDX", "2": "GND"}},
+            "R99": {"ref": "R99", "desc": "10kΩ", "pads": {"1": "UART_TXD", "2": "VDD_3V3"}},
         },
     }
     bad_res = audit_board(bad_board)
@@ -398,36 +663,90 @@ def run_selftest() -> int:
         "skin_tvs_before_resistor",
         "ch340_3v3_v3_unstrapped",
         "nrf52840_dcc_inductor_nh",
+        "two_pin_same_net_short",
+        "usb_c_cc_shorted",
+        "usb_c_cc_missing_resistor",
+        "single_pin_named_net",
+        "near_duplicate_net_name",
     }
-    assert got_rules == expected_rules, f"反例漏检: got={got_rules}, expected={expected_rules}"
+    assert got_rules == expected_rules, f"反例漏检或误报: got={got_rules}, expected={expected_rules}"
 
     good_board = {
         "board": "selftest_u9_afe_good",
         "components": {
-            "U1": {"ref": "U1", "desc": "ADS1298IPAGR", "pads": {"20": "-2.5V", "55": "VCAP3_1", "63": "BOUT1"}},
-            "U2": {"ref": "U2", "desc": "ADS1298IPAGR", "pads": {"20": "-2.5V", "55": "VCAP3_2", "63": "BOUT2"}},
+            "U1": {"ref": "U1", "desc": "ADS1298IPAGR", "pads": {"20": "-2.5V", "55": "VCAP3_1", "63": "BOUT1", "1": "IN1P"}},
+            "U2": {"ref": "U2", "desc": "ADS1298IPAGR", "pads": {"20": "-2.5V", "55": "VCAP3_2", "63": "BOUT2", "1": "BIAS_DRV12"}},
             "R34": {"ref": "R34", "desc": "0402WGF3923TCE 392kΩ", "pads": {"1": "BOUT1", "2": "BIAS_DRV1"}},
             "R36": {"ref": "R36", "desc": "0402WGJ103TCE", "pads": {"1": "BOUT2", "2": "BIAS_DRV12"}},
             "C20": {"ref": "C20", "desc": "1uF", "pads": {"2": "VCAP3_1", "1": "-2.5V"}},
             "C19": {"ref": "C19", "desc": "1uF", "pads": {"2": "VCAP3_2", "1": "-2.5V"}},
             "FPC1": {"ref": "FPC1", "desc": "FH34SRJ-30S", "pads": {"3": "EXT_CH1P", "29": "BIAS_DRV1"}},
             "RN1": {"ref": "RN1", "desc": "YC124-JR-0715KL", "pads": {"1": "EXT_CH1P", "8": "IN1P"}},
-            "J400": {"ref": "J400", "desc": "TYPE-C-16P", "pads": {"A4": "VBUS_5V", "A6": "USB_DP", "A12": "GND"}},
+            "J400": {"ref": "J400", "desc": "TYPE-C-16P", "pads": {"A4": "VBUS_5V", "A5": "USB_CC1", "B5": "USB_CC2", "A6": "USB_DP", "A12": "GND"}},
+            "R401": {"ref": "R401", "desc": "5.1kΩ", "pads": {"1": "USB_CC1", "2": "GND"}},
+            "R402": {"ref": "R402", "desc": "5.1kΩ", "pads": {"1": "USB_CC2", "2": "GND"}},
+            "R403": {"ref": "R403", "desc": "0Ω", "pads": {"1": "GND", "2": "GND"}},
             "ESD1": {"ref": "ESD1", "desc": "USBLC6-2SC6", "pads": {"1": "USB_DP", "2": "GND", "5": "VBUS_5V"}},
-            "U8": {"ref": "U8", "desc": "nRF52840-QIAA", "pads": {"B3": "MCU_DCC"}},
+            "U8": {"ref": "U8", "desc": "nRF52840-QIAA", "pads": {"B3": "MCU_DCC", "A1": "MCU_DEC4_6"}},
             "L3": {"ref": "L3", "desc": "AHW1608FE100KTF", "pads": {"2": "MCU_DCC", "1": "MCU_DCC_L"}},
             "L4": {"ref": "L4", "desc": "LQG15HS15NJ02D", "pads": {"2": "MCU_DCC_L", "1": "MCU_DEC4_6"}},
         },
     }
     good_res = audit_board(good_board)
     assert good_res == [], f"正例误报: {good_res}"
-    print("PASS: erc_blindspot_audit.py --self-test 5 类反例全红，正例全绿")
+
+    nc_board = {"components": {
+        "C1": {"ref": "C1", "desc": "100nF | CL10B104KB8NNNC", "pads": {"1": "GND", "2": "GND"}},
+        "C2": {"ref": "C2", "desc": "100nF | NC", "pads": {"1": "GND", "2": "GND"}},
+    }}
+    assert {f["component"] for f in audit_board(nc_board)
+            if f["rule"] == "two_pin_same_net_short"} == {"C1"}
+
+    usb = {"ref": "J5", "desc": "Connector_USB:USB_C_Receptacle_USB2.0",
+           "pads": {"A5": "/CC", "B5": "/CC"}}
+    shorted = audit_board({"components": {"J5": usb}})
+    assert any(f["rule"] == "usb_c_cc_shorted" for f in shorted), "KiCad 下划线命名的 CC 短路漏报"
+
+    usb["pads"] = {"A5": "/A", "B5": "/B"}
+    esd = {"ref": "U5", "desc": "USB-C ESD protection", "pads": {"1": "/A", "2": "/B", "3": "GND"}}
+    components = {"J5": usb, "U5": esd}
+    no_termination = audit_board({"components": components})
+    assert {f["net"] for f in no_termination if f["rule"] == "usb_c_cc_missing_resistor"} == {"/A", "/B"}
+    components["R51"] = {"ref": "R51", "desc": "5k1", "pads": {"1": "/A", "2": "GND"}}
+    components["R52"] = {"ref": "R52", "desc": "56kΩ", "pads": {"1": "/B", "2": "VBUS_5V"}}
+    assert not any(f["rule"] == "usb_c_cc_missing_resistor" for f in audit_board({"components": components}))
+    components["R51"]["desc"] = "5k1 DNP"
+    components["R52"]["dnp"] = True
+    assert {f["net"] for f in audit_board({"components": components})
+            if f["rule"] == "usb_c_cc_missing_resistor"} == {"/A", "/B"}
+    components["R52"]["dnp"] = False
+    components["R52"]["pads"]["2"] = "/FLOAT"
+    assert any(f["rule"] == "usb_c_cc_missing_resistor" and f["net"] == "/B"
+               for f in audit_board({"components": components}))
+
+    # KiCad .kicad_pcb 解析端到端正反例
+    with tempfile.TemporaryDirectory() as td:
+        kp = Path(td) / "mini.kicad_pcb"
+        kp.write_text(
+            '(kicad_pcb (version 20240108)\n'
+            '  (footprint "C_0402" (property "Reference" "C1") (property "Value" "100nF")\n'
+            '    (pad "1" smd rect (net 1 "VDD_3V3")) (pad "2" smd rect (net 1 "VDD_3V3")))\n'
+            '  (footprint "R_0402" (property "Reference" "R1") (property "Value" "10k")\n'
+            '    (pad "1" smd rect (net 2 "EN_ONLY")) (pad "2" smd rect (net 3 "GND")))\n'
+            ')\n',
+            encoding="utf-8",
+        )
+        k_docs = load_netlists(kp)
+        k_rules = {f["rule"] for f in audit_board(k_docs[0])}
+        assert {"two_pin_same_net_short", "single_pin_named_net"} <= k_rules, f"KiCad 解析漏检: {k_rules}"
+
+    print("PASS: erc_blindspot_audit.py --self-test 9 类反例（含 KiCad 解析）全红，正例全绿")
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="原理图与网表 ERC=0 五类盲点审计")
-    ap.add_argument("files", nargs="*", help=".epro2 或 .epro 工程文件")
+    ap = argparse.ArgumentParser(description="原理图与网表 ERC=0 九类盲点审计（支持 .epro2/.epro/.kicad_pcb）")
+    ap.add_argument("files", nargs="*", help=".epro2、.epro 或 .kicad_pcb 工程文件")
     ap.add_argument("--self-test", action="store_true", help="运行内置正反例自检")
     ap.add_argument("--json", dest="json_out", help="输出 JSON 路径")
     args = ap.parse_args()

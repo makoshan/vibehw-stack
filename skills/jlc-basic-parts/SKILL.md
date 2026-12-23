@@ -75,7 +75,7 @@ for part in parts:
 
 - `scripts/bom_rules.py <bom.csv>`：重复位号、未标注（`R?`）、缺封装/缺值、别的件有 LCSC/MPN 这件没有（DNP 除外）、同一 LCSC/MPN 配了不同封装（判错）、Quantity 与位号数不符。有错退出 1。
 - `scripts/bom_diff.py <旧.csv> <新.csv>`：按位号列增、删、改了哪个字段，再列数量变了的料；Markdown 表贴进新包 README。无差异退出 0、有差异 1。**两版用同一种格式比**（KiCad 封装名和嘉立创封装名不同，混比会满表报改，脚本会警告）。
-- 两个都认 KiCad 导出的 BOM 和嘉立创 SMT BOM（位号逗号连写、区间 `C3-5`；UTF-8/GBK/UTF-16）。借自 Backplane `kicad/bom.rs`；自检 `scripts/test_bom_tools.py`。2026-11-10 阳性对照：yuanli-band D20n `jlc_smt_bom.csv` 127 位号 0 错 0 警；D17→D20n 删 32（C384950）、改 16（C76922→C76924）。
+- 两个都认 KiCad 导出的 BOM 和嘉立创 SMT BOM（位号逗号连写、区间 `C3-5`；UTF-8/GBK/UTF-16）；自检 `scripts/test_bom_tools.py`。2026-11-10 阳性对照：yuanli-band D20n `jlc_smt_bom.csv` 127 位号 0 错 0 警；D17→D20n 删 32（C384950）、改 16（C76922→C76924）。
 
 ## 执行器（2026-09-22 起，不再靠人工填）
 

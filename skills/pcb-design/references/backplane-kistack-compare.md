@@ -65,3 +65,14 @@
 | 19 | **测试/副本态外发默认拒绝（`COPY-GUARD`）与蜂群防空转纯函数守卫（`rooms::guard`）**：副本态单一开关默认拒绝写正式用户目录、起网络/Shell 子进程与自动续跑中断会话；共享房间用 `rate / chatter / circular / idle / budget` 替代死板跳数上限，空转帖标 `held` 停唤醒，跨机文件锁带租约提前挂起 | `docs/COPY-GUARD.md`、`docs/SWARM.md` | **已收录**：`references/rules-detailed.md` §1/§2 与 `references/agent-comms.md` |
 
 仍不借：安装 Backplane 客户端或 `10.99.0-bp.17` 私有 KiCad 分支；`BOT-MEMORY-TREE` 常驻机器人无限上下文树（有状态聊天服务专用，不进无状态技能文件）；云端多账号额度池自动轮换与内置下单服务器。
+
+---
+
+## 同日外部 KiCad / 电力电子工作流对照（2026-12-23，只读审计）
+
+| 仓库 / 版本 / 许可 | 核心增量与本栈去向 | 不引入项及理由 |
+|---|---|---|
+| `Open-Power-Electronics/OpenPE` `90c45395`（Apache-2.0；内置 `ChengminLi/AI-PCB-layout` CC BY 4.0） | 吸收电力电子三联应力表（节点 `Peak V`/`dv/dt`、支路换流环 `I_rms`/`di/dt`/电感预算、敏感网容限）、Si/SiC/GaN 开尔文源极与低边采样地分离、原生字节守恒与旧版 CAD 自动只读退回 → [power-electronics-layout.md](power-electronics-layout.md)（保留 CC BY 4.0 署名） | 不搬 Electron 桌面工作台、UI 配色令牌与 QuickJS 插件沙箱 |
+| `hminhphi/kicad-pcb-workflow` `7d457ccd`（MIT） | 重写无 PyMuPDF 依赖的多层板直流铜皮压降与 `A/mm` 窄脖子热点求解器 `scripts/current_check.py`（配 `test_current_check.py`）；吸收 `≥15 A` 大焊线盘热隔离净空、Freerouting 穿外层电源铺铜临时禁布、KiCad 10 `(locked yes)` 字段移位及 `.kicad_dru` 须写 `A.memberOfFootprint()` 防坑 → [power-electronics-layout.md](power-electronics-layout.md) §4 | 不搬其两层矩形板 JS A* 布线器（本栈 `pcb-autoroute` Rust 核 + `window.py` CP-SAT 已覆盖 4/6 层密板） |
+| `Seeed-Studio/kicad-mcp-server` `8058cc6f`（**无许可证 `license: None`**） | 仅按 KiCad 8–10 锁文件机制独立编写「层级子图溯源根图 `~*.lck` + `(st_mtime_ns, st_size)` 乐观锁 + `-X utf8`/ASCII JSON 子进程管道」规范 → `references/kicad-ai-review.md` 与 [power-electronics-layout.md](power-electronics-layout.md) §3 | **无开源许可证，严禁复制其任何源码或模板** |
+| `lamaalrajih/kicad-mcp` `98c9ea41`（MIT，2025-10 停更） | **不引入**（仅在此留档防重复调研） | 早期 Claude Desktop 只读包装器与器件名正则猜电路拓扑，已被 `kicad-ai-review.md`、`fab_facts.py`、`gerber_netlist_check.py` 与 `erc_blindspot_audit.py` 全面覆盖 |

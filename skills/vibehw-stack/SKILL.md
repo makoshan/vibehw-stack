@@ -1,6 +1,6 @@
 ---
 name: vibehw-stack
-version: 0.3.30
+version: 0.3.31
 description: >-
   Mako 的硬件栈——架在 mstack 之上、专管「一个人 + 一群 AI 代理做出实物」的那一层：从零到实物的七段路、
   每一段派哪个 skill、每一段的门禁是什么，以及硬件特有的四条铁律（实物为准、agent 不碰钱、通电前断电核对、
@@ -99,7 +99,7 @@ mstack 第 1 节的通用条目不重抄，这里只列硬件特有的：
 | 通用 | 跨项目都成立的验证 / 协作纪律（必失败反例、假绿灯、并发） | mstack §1 / §2 |
 | 路线 | 段间顺序、门禁、外发记录格式、跨工具的硬件验证纪律 | **本文件**（§1–§3） |
 | 工具 | 选料 / 换料费 / 库存 | `jlc-basic-parts` |
-| | 原理图、器件手册、上电调试、板级统计口径 | `pcb-design` |
+| | 原理图、器件手册、电力电子三联表、直流铜皮压降热点（`current_check.py`）、上电调试、板级统计口径 | `pcb-design` |
 | | 高速接口、叠层、受控阻抗与时序预算 | `pcb-high-speed-layout` |
 | | 布线 / DRC / 自定义规则 / Freerouting / 改板重建 | `pcb-autoroute` |
 | | Altium / eda-agent MCP（Mac 经 ssh） | `altium-mcp` |

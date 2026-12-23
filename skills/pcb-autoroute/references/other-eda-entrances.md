@@ -11,9 +11,9 @@
 | PcbAutoRouter（Altium） | 未写明，用 Vulkan 显卡加速 | 页面只写本地文件交换，没写是否联网 | 未实测，作者和价格不明 |
 | PcbAutoRouter（Allegro） | 同上 | 同上 | 未实测 |
 
-## 嘉立创官方命令行（2026-11-01 实测，优先于 easyeda-api 桥）
+## 嘉立创官方命令行（2026-11-01 实测，优先于桥接网关）
 
-客户端 V4.1.60 起自带 `LCEDA-Pro`（Mac：`/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`，不在 PATH）：`open --path 副本 --headless true` → `invoke --session S --ext-uuid eda --code "<异步函数体>"`（`--args` 传 JSON，`--timeout` 最大 1800000）→ `session close --destroy`。不装扩展、不起桥、不碰用户窗口；`doc api --class-name X --method-name Y` 查签名和示例。`--mcp stdio` 只有 help/discover/call 三个通用工具，直接调命令行等价。工具：`scripts/lceda_cli.sh`。
+客户端 V4.1.60 起自带 `LCEDA-Pro`（Mac：`/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`，不在 PATH；**V4.1.70+ 完整 CLI，V4.1.106+ 落盘等待屏障，V4.1.118+ 画布一致等待屏障**）：`open --path 副本 --headless true` → `invoke --session S --ext-uuid eda --code "<异步函数体>"`（`--args` 传 JSON，`--timeout` 最大 1800000）→ `session close --destroy`。不装扩展、不起桥、不碰用户窗口；**查接口与格式文档必须渐进式查询**（`doc api --search <词>` → `--class-name <类>` → `--class-name <类> --method-name <方法>`；`doc format --class-name <类型>`），**严禁裸跑 `doc api` 或 `doc format`** 把全量命名空间（数万 token）倾倒进上下文；一切签名以本机已装客户端实时 `--help` 与 `doc` 输出为准。`--mcp stdio` 只有 help/discover/call 三个通用工具，直接调命令行等价。工具：`scripts/lceda_cli.sh`。
 
 | 能力 | C08A 实测（Mac 4.1.93，副本，不存盘） |
 |---|---|
