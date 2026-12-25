@@ -35,13 +35,13 @@ jobs:
       - name: Check macOS Bash 3.2 CJK Variable Boundaries
         run: python3 -B scripts/check-bash32-cjk.py
 
-      - name: Verify Manifests, Skill Frontmatter & 23-Skill Routing Parity
+      - name: Verify Manifests, Skill Frontmatter & 26-Skill Routing Parity
         run: |
           python3 -B - <<'PY'
           import json, pathlib, re
           skill_root = pathlib.Path("skills")
           skill_dirs = {d.name for d in skill_root.iterdir() if d.is_dir() and not d.name.startswith(".")}
-          assert len(skill_dirs) >= 23, f"Expected >=23 skills, got {len(skill_dirs)}"
+          assert len(skill_dirs) >= 26, f"Expected >=26 skills, got {len(skill_dirs)}"
 
           top_skill = (skill_root / "vibehw-stack" / "SKILL.md").read_text(encoding="utf-8")
           m = re.search(r"^version:\s*(\S+)", top_skill, re.M)
