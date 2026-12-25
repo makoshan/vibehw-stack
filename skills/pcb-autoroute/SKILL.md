@@ -1,7 +1,7 @@
 ---
 name: pcb-autoroute
 metadata:
-  version: "0.10.4"
+  version: "0.10.5"
 description: >-
   KiCad 板子"不手工布线"的可复现流水线：布局脚本 → Specctra DSN → Freerouting 家族自动布线器 → SES 回导 →
   清残线/加宽电源/铺地 → 原生 DRC → 嘉立创工艺规则复核，每一步留脚本和 JSON 证据。来源：MAKO 手表载板
@@ -57,7 +57,7 @@ description: >-
 
 | 器 | 结论 |
 |---|---|
-| Freerouting **1.9.0** | 布线质量一般，但 **SES 写出完整**。默认用它，`-mp 500`。 |
+| Freerouting **1.9.0** | 布线质量一般，但 **SES 写出完整**。默认用它，`-mp 500` **且必须写死 `-mt 1`**（禁 `-mt 4`，多线程优化会凭空制造短路与间距违规）。 |
 | Freerouting **2.1.0** | **SES 导出静默丢线**：自报 276 线/48 过孔、0 未完成，文件里只有 225/36，导入后 8~11 处断网。别用它出 SES。2026-10-25 同一份 `carrier-v09.dsn` 复现：最后一轮自报 0 未布通，导入后 14 处断网。 |
 | Freerouting **2.2.3** | **这块板上没丢线**（2026-10-25，`carrier-v09.dsn`，`-mp 500 -mt 1 --gui.enabled=false`，断网 + 关上报）：13.6 min、自报 0 未布通，SES 208 线/51 过孔，导入后 **0 断网**；1 个 `copper_edge_clearance`（贴边老问题，见下）。只测了一块板一次，换板仍要过 `check_ses.py`。要 Java 25+（`/opt/homebrew/opt/openjdk@26/bin/java`），无界面跑要加 `--gui.enabled=false`。嘉立创 eext-freerouting 扩展要求的就是这一版以上。 |
 | iterxAI 内置 `iterx-java-autorouter.jar`（包名 `app.iterxairouting`，Freerouting **2.x** 核心改名版，带私有 JRE 17） | 路径 `/Applications/iterxAI.app/Contents/Resources/java-autorouter/`；`jre/bin/java -jar iterx-java-autorouter.jar -de -do -mp -mt`，可脱离 App 单独跑。实测（同一份 53 封装/149 网 DSN，`-mp 500 -mt 4`）：12 min，**12 网未通、18 违规**，日志按网列出未通连接（比 2.1.0 诚实），但没有比 1.9.0 强。App 里那些 repair pass 是在它之外做的，jar 本身不含。 |
@@ -114,6 +114,7 @@ C08B 实测（6b547f2、c04311d）：thru3 IMU_SCL 已证实（39 mm、3 孔）�
 - 小板上 Freerouting 会把线贴着板边走，KiCad 再报 `copper_edge_clearance`。把 DSN 的 `(boundary (path pcb 0 ...))` 向内缩 0.6 mm 就没了——路由器只认边界，不认板边规则。
 - 板子没有穿层的 GND（没有 THT、没有 GND 过孔）时别铺背面地：全是孤岛，`isolated_copper` 一堆。只铺有 GND 焊盘的那一面。
 - 1.9.0 的耗时随密度非线性：42 封装 4 分钟，53 封装 40 分钟还在优化；密板先减件再布，或者把 `-mp` 调小。
+- **FreeRouting 1.9.0 强制 `-mt 1`、KiCad 10 `.kicad_pro` 写实类间距与 `.kicad_dru` 硬锁射频禁铜。** 情形：用 KiCad 10 脚本生成 `.kicad_pcb`/`.dsn` 喂给 FreeRouting 1.9.0 自动布线，或由外部/定制版 KiCad 构建跑完 DRC 准备出制造包。规则：① 调用 FreeRouting 1.9.0 一律写死 **`-mt 1`** 并保留 stdout 末段日志，严禁 `-mt 4` 多线程优化及静默丢弃 stdout；② KiCad 10 `.kicad_pro` 须同时写 `net_settings.classes[0].clearance`（仅写 `board.design_settings.rules` 盖不住默认 `0.20 mm`），两层板最小默认过孔取 `0.60/0.30 mm`（孔环 `0.15 mm`，防 `0.50/0.30 mm` 报 `<0.125 mm`）；③ 天线禁铜区用 `.kicad_dru` 的 `A.insideArea(...)` / `A.intersectsArea(...)` 拦截 Track/Via/Zone/非 NPTH Pad，且若经定制版 KiCad 出板须用标准发行版 `kicad-cli` 重跑 `--schematic-parity --refill-zones` 做第二意见防铺铜内短路漏报。证据：2026-12-25 `SleepAudio AFE_ADS1292_V1` 同份无错 `.dsn` 在 1.9.0 `-mt 4` 下凭空产生 20 处短路/间距违规，官方 stdout 明确告警多线程优化损坏路由，仅改 `-mt 1` 即归 0；同年 Backplane 定制构建评审日志提示旧构建 DRC 可能漏报铺铜内短路须以标准 KiCad 10 复核。置信：高（单变量对照立证归 0 + 工具官方告警文本证实）。
 - Freerouting 1.9.0 遇到**翻到背面的 roundrect 焊盘**会在优化阶段反复抛 `FloatPoint.rotate ... p_point is null`，不写 SES 也不退出（载板 v0.19 的 XIAO 底面镜像盘）。把那几个焊盘改成 `rect` 就好；同一板上 U1 的 roundrect 半孔盘没触发，所以是特定组合，别指望它自己恢复，看到 NullPointerException 就 `pkill`。
 - 停止布线器前按命令行和 cwd 核对任务归属，优先用本任务进程句柄或明确 PID；禁止宽泛 pkill。
 - **从现成板派生、换件后重布**（局部补不完就全流程、全撤保留扇出、拆线变差就撤回、工程文件随板加载、参考地核实际填铜和接地）：见 [派生板重布](references/derived-board-reroute.md)。
