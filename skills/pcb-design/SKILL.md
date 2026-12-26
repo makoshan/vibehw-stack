@@ -1,7 +1,7 @@
 ---
 name: pcb-design
 metadata:
-  version: "0.9.12"
+  version: "0.9.14"
 description: 绘制、整理或评审电路原理图，以及设计或评审 PCB 时使用；覆盖保电路重画、逐脚核对、布局布线、打板文件和首板调试。
 ---
 
@@ -441,6 +441,7 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 - **低频多对差分走长软板，等长先靠拓扑。** 情形：多对低频模拟输入从一端走到一串电极，要间距一致、长度相等。规则：先用两端脚序定抽头次序，再布线；主干同层成对，每对走到本节中线再向两侧分叉，跨主干的腿走另一层，换层只放静态区。这类信号不必先加蛇形，高速接口另算。证据：C08B 表带 R2 最大差 14.33 mm，R7 为 0.478 mm、成对 87%，见 `v12/c08b-d16-fpc34-r7-20261106/`；中间还改了尾序和分片，贡献分不开。置信：低，几何已验，噪声未测。
 - **低频模拟差分先按频段算。** 情形：评审用到达时间、传输阻抗解释几百 Hz 的差分线。规则：把线长差换算成时间差和波长，再按共模转差模排序；干电极常见是电极阻抗失配乘输入电容，大于板上电容公差，再大于线长差。等长便宜就做，不顶替改善接触和压低输入电容。证据：C08B 估算 −33、−50、−73 dB，脚本 `v12/c08b-d16-tails-20261106/cm_estimate.py`。置信：低，电极参数是假设，未实测。
 - **限流电阻的热噪声要算，并用台架原始数据核**：电极端短接时，每条腿在 AFE 输入端的戴维南电阻是「串联限流电阻并偏置电阻」，差分噪声 √(2·4kT·R)；别把偏置电阻噪声分开叠加。原力手环 R01：每腿 4 × 1 MΩ、偏置 20 MΩ，推算 332 nV/√Hz、20–450 Hz 约 6.9 µVrms；R01 电极端短接的原始采集去工频后实测 250–320 nV/√Hz、5–6.4 µVrms，而 ADS1298 内部短路本底只有 0.85 µVrms——噪声主要来自限流电阻。限流是为安全：ESD 放在第一颗电阻之后时，单一故障下第一颗就把电流限在 V/R，后面几颗多半只加噪声（下一版提案见原力手环分支 `claude/c06-8ch` 的 `v12/c06-8ch-20261024/PROPOSAL-next-rev.md`）。置信：低（一块板一种接法；实测比推算低 10–25%）。
+- **贴肤生电/AFE 双极性互锁、芯片侧低漏电钳位与跨板引脚+寄存器联检红线。** 情形：设计 `ADS1292` / `ADS129x` 等贴肤生物电（EOG/EEG/EMG）模拟前端子板，且由主控板经 B2B/FPC 排座翻扣供电与 SPI 控制。规则：① 模拟供电轨严禁吃常开 `3V3` 绕过充电保护，必须接入受 `VBUS` 硬件互锁同步断电的受控轨（如 `±2.52 V` 双极性轨，且 `VREFN/AVSS/VCAP` 规范回流 `/AVSS_FILT`）；② 防冬季干电极静电击穿须在 `100 kΩ/400 kΩ` 限流电阻**芯片侧**配低漏电钳位二极管（如 `BAV199LT1G`，`Ir ≤ 5 nA`，经济型可用），严禁置于皮肤侧绕过限流电阻；③ 芯片未用模拟输入脚按原厂手册接 `AVDD`（如 `ADS1292 Pin 31/32`，禁盲接 `GND`），并可预留 `0 Ω DNP` 共参考跳线兼容多电极布局实测；④ 固件引脚门禁严禁只查主控单板网表，必须跨接插件追到子板目标 IC 物理焊盘（如 `Host CN2 ↔ AFE U4 ↔ U1 Pin 18 CS / Pin 22 DRDY`）并校验悬空 `RLDREF` 对应的片内寄存器配置（如 `RESP2 0x0A` 置 `RLDREF_INT=1`），配齐 4 组必红反例。证据：2026-12-26 `SleepAudio V1.3` 审计抓出旧版 `AFE_ADS1292` 吃常开 `3V3`、`0` 颗 ESD、`Pin 31/32` 误接 `GND`，且固件只核主控单板漏放「驱动空测试点 `CS1/DRDY1` + 漏写 `RESP2`」双假绿；V1.3 全改双极性受控轨 + `5× BAV199LT1G` + `Pin 31/32→/AVDD_FILT` + 跨板门禁（4 反例全拦截）通过 `CERTIFIED 40/40`。置信：高（原理图/网表/固件跨板正反例实证闭环）。
 
 ## 参考来源
 - B 站中配：BV14HHj6UErZ — https://b23.tv/tYp8EXY
@@ -462,3 +463,4 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 - 《电子学的艺术（原书第 3 版）上册》中译本（机械工业出版社）第 1–8 章，扫描本经 macOS Vision OCR + 原图核数（摘录见 `references/aoe3-cn-notes.md`；电源、数字、PCB 制作在下册，未读）
 - 华秋 PCB「PCB布局七大黄金法则」：Mako 提供的七张截图（2026-11-01；仅作布局线索，图中数值未验证）；TI CC23xx/CC27xx 布局指南 https://www.ti.com/tw/lit/pdf/swra834；ADI 混合信号布局 https://www.analog.com/en/resources/analog-dialogue/articles/what-are-the-basic-guidelines-for-layout-design-of-mixed-signal-pcbs.html；TI AFE79xx 布局指南 https://www.ti.com/lit/an/sbaa405a/sbaa405a.pdf。
 - 嘉立创 EDA 专业版官方仿真文档 `https://prodocs.easyeda.com/cn/simulation/new-simulation-device/`、`spice-number-and-pin-number/`（2026-11-22 核查）。
+- XIAO 穿戴主控集成对照（`XIAO nRF52840 Sense` 优先，含 `SPICExLAB/EITWatch_Hardware` 与 `Het-Bhavsar/loop0` 一手原理图/Gerber/固件拆读）：见 [XIAO 穿戴集成与开源参考防坑](references/xiao-wearable-integration.md)（2026-12-26 核查）。
