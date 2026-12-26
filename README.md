@@ -25,7 +25,7 @@ bash ~/.local/share/vibehw-stack/scripts/install.sh
 bash ~/.local/share/vibehw-stack/scripts/install.sh --with-pcbdb
 ```
 
-脚本会将 `skills/*` 下的 23 个硬件技能软链到 `~/.claude/skills`、`~/.codex/skills` 与 `~/.agents/skills`。
+脚本会将 `skills/*` 下的 26 个硬件技能软链到 `~/.claude/skills`、`~/.codex/skills` 与 `~/.agents/skills`。
 
 ### Cursor / Claude Code 插件市场安装
 
@@ -60,15 +60,15 @@ bash ~/.local/share/vibehw-stack/scripts/install.sh --with-pcbdb
 
 ---
 
-## 1. 从零到实物的七段路与 23 个子技能（The Seven Stages）
+## 1. 从零到实物的七段路与 26 个子技能（The Seven Stages）
 
 | 阶段 | 做什么 | 主力 Skill | 门禁（Done 谓词） |
 |---|---|---|---|
 | **0. 总控路由** | 判断当前阶段、派发子技能、守住四条铁律 | [`vibehw-stack`](./skills/vibehw-stack/SKILL.md) | 阶段门禁通过 + 证据落盘 |
 | **① 拆解与参考选型** | 查真实开源板怎么接、芯片常配什么外围与立创 C 号 | [`pcb-reference`](./skills/pcb-reference/SKILL.md) · [`schematik`](./skills/schematik/SKILL.md) · [`fcc-teardown`](./skills/fcc-teardown/SKILL.md) | 拿到原厂 Datasheet 与真板接法，真机/开发板跑通 |
-| **② 原理图、嘉立创选料与 PCB 布线** | 设计时锁死立创基础库 C 号、KiCad/嘉立创/Altium 布局布线、高速与模拟分区 | [`jlc-basic-parts`](./skills/jlc-basic-parts/SKILL.md) · [`pcb-design`](./skills/pcb-design/SKILL.md) · [`pcb-autoroute`](./skills/pcb-autoroute/SKILL.md) · [`pcb-high-speed-layout`](./skills/pcb-high-speed-layout/SKILL.md) · [`altium-mcp`](./skills/altium-mcp/SKILL.md) | `bom_rules.py` 0 错 + `floorplan_si_audit.py` / `basic_gate.py` / `layout_gate.py` 全绿 |
+| **② 原理图、嘉立创选料与 PCB 布线** | 设计时锁死立创基础库 C 号、KiCad/嘉立创/Altium 布局布线、高速与模拟分区、接口反白与双面丝印核对 | [`jlc-basic-parts`](./skills/jlc-basic-parts/SKILL.md) · [`pcb-design`](./skills/pcb-design/SKILL.md) · [`pcb-autoroute`](./skills/pcb-autoroute/SKILL.md) · [`pcb-silkscreen`](./skills/pcb-silkscreen/SKILL.md) · [`pcb-high-speed-layout`](./skills/pcb-high-speed-layout/SKILL.md) · [`altium-mcp`](./skills/altium-mcp/SKILL.md) | `bom_rules.py` 0 错 + `floorplan_si_audit.py` / `basic_gate.py` / `layout_gate.py` 全绿 |
 | **③ 打板与 SMT 下单门禁** | 独立核对 Gerber/Drill/BOM/CPL 物理事实、背面旋转约定、钢网开窗与面板丝印 | [`jlc-order`](./skills/jlc-order/SKILL.md) · [`panel-artwork`](./skills/panel-artwork/SKILL.md) | `fab_facts.py` + `review_gate.py` 通过 + 放行签字 |
-| **④ 结构、外壳与 3D 打印** | 参数化建模、验证板壳装入路径/连接器动态包络与限高、FDM/三维猴切片下单 | [`product-structure-design`](./skills/product-structure-design/SKILL.md) · [`hardware-structure-design`](./skills/hardware-structure-design/SKILL.md) · [`pcb-enclosure-fit`](./skills/pcb-enclosure-fit/SKILL.md) · [`mako-cad-fit`](./skills/mako-cad-fit/SKILL.md) · [`ai-cad-pipeline`](./skills/ai-cad-pipeline/SKILL.md) · [`fdm-slicing`](./skills/fdm-slicing/SKILL.md) · [`bambu-x2d-slice`](./skills/bambu-x2d-slice/SKILL.md) · [`jlc-3dp`](./skills/jlc-3dp/SKILL.md) | `step_export_check.py` + `interface_gate.py` + `fitprobe.py` 通过 + 切片配合窗 0 支撑 |
+| **④ 结构、外壳与 3D 打印** | 真人量产级分件与 SOLIDWORKS 原生建模、参数化建模、验证板壳装入路径/连接器动态包络与限高、FDM/三维猴切片下单 | [`human-structure-design`](./skills/human-structure-design/SKILL.md) · [`solidworks-structure-design`](./skills/solidworks-structure-design/SKILL.md) · [`product-structure-design`](./skills/product-structure-design/SKILL.md) · [`hardware-structure-design`](./skills/hardware-structure-design/SKILL.md) · [`pcb-enclosure-fit`](./skills/pcb-enclosure-fit/SKILL.md) · [`mako-cad-fit`](./skills/mako-cad-fit/SKILL.md) · [`ai-cad-pipeline`](./skills/ai-cad-pipeline/SKILL.md) · [`fdm-slicing`](./skills/fdm-slicing/SKILL.md) · [`bambu-x2d-slice`](./skills/bambu-x2d-slice/SKILL.md) · [`jlc-3dp`](./skills/jlc-3dp/SKILL.md) | `step_export_check.py` + `interface_gate.py` + `fitprobe.py` 通过 + 切片配合窗 0 支撑 |
 | **⑤ 到板检验、标注、渲染与尺寸图** | 实拍板卡引脚标注、影棚级 3D 渲染、Apple 风格工程尺寸图 | [`pcb-photo-annotate`](./skills/pcb-photo-annotate/SKILL.md) · [`product-render`](./skills/product-render/SKILL.md) · [`dimensional-drawing`](./skills/dimensional-drawing/SKILL.md) · [`dimensional-drawing-motion`](./skills/dimensional-drawing-motion/SKILL.md) | 实物万用表通断与供电验收通过 |
 
 ---
