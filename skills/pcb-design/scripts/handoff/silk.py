@@ -57,10 +57,10 @@ for v in b.GetTracks():                                             # 过孔两�
     if v.GetClass() == 'PCB_VIA':
         for side in SILK: obst[side]['pad'].append(bb(v))
 
-def legal(a, side, own=None):
+def legal(a, side):
     if not inside(a): return False
     if any(hit(a, p, PAD_GAP) for p in obst[side]['pad']): return False
-    if any(hit(a, c) for r, c in obst[side]['crt'] if r not in (own or ())): return False
+    if any(hit(a, c) for _, c in obst[side]['crt']): return False
     return not any(hit(a, t, TXT_GAP) for t in obst[side]['silk'])
 
 FONT = next(f.Reference().GetFont() for f in fps if f.Reference().GetLayer() in (k.F_SilkS, k.B_SilkS))
@@ -89,10 +89,9 @@ def place(t, side, own, cbox, tiers=(0.15, 0.5)):
                 for x in (cbox[0] - g - tw / 2, cbox[2] + g + tw / 2):
                     for dy in (0, -th / 4, th / 4, -th / 2, th / 2): cand.append((ang, x, cy + dy))
     cand.sort(key=lambda c: (math.dist((c[1], c[2]), (cx, cy)), c[0]))
-    if min(cbox[2] - cbox[0], cbox[3] - cbox[1]) >= 3: cand += [(0, cx, cy), (90, cx, cy)]   # 芯片、座子：外面放不下就印在本体中间
     for ang, x, y in cand:
         t.SetTextAngleDegrees(ang); t.SetPosition(k.VECTOR2I(MM(x), MM(y))); a = bb(t)
-        if legal(a, side, own) and nearest_is_own(a, side, own, cbox): obst[side]['silk'].append(a); return True
+        if legal(a, side) and nearest_is_own(a, side, own, cbox): obst[side]['silk'].append(a); return True
     return False
 
 stat = {'印上': [], '隐藏': [], '不印': [], '1脚点': [], '角框': [], '空地文字': []}
