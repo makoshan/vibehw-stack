@@ -1,7 +1,7 @@
 ---
 name: pcb-design
 metadata:
-  version: "0.9.14"
+  version: "0.9.15"
 description: 绘制、整理或评审电路原理图，以及设计或评审 PCB 时使用；覆盖保电路重画、逐脚核对、布局布线、打板文件和首板调试。
 ---
 
@@ -41,7 +41,7 @@ description: 绘制、整理或评审电路原理图，以及设计或评审 PCB
 
 使用嘉立创专业版重画并交付原生工程时，另读 [嘉立创原生重画与交付](references/easyeda-native-redraw.md)：原生库导入、密集标注、同点多脚、写入读回与同版证据；版本相关故障仅按实测范围使用；脚本生成的图写成 eprj3 文件夹工程、用官方 CLI 无头验收，见其 §5；KiCad 板和生成的原理图合成一个带 3D 的工程、交付包换版，见其 §6。PCB 换脚后原理图怎么跟着同步，见交接文档 C 节第 6 条。
 
-接口反白块与阵列对齐见 [PCB 丝印](../pcb-silkscreen/SKILL.md)。密板丝印（印哪些位号、印在哪不会认错件、TrueType 字体逐字符验笔画与授权、装配层清理与装配图、丝印 DRC 阳性对照）：读 [密板丝印](references/silkscreen-dense-board.md)。
+丝印取舍、装配后可读性与阵列对齐见 [PCB 丝印](../pcb-silkscreen/SKILL.md)。密板丝印（印哪些位号、印在哪不会认错件、TrueType 字体逐字符验笔画与授权、装配层清理与装配图、丝印 DRC 阳性对照）：读 [密板丝印](references/silkscreen-dense-board.md)。
 
 KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 → 丝印 → 泪滴 → 证明铜没坏 → 装配图 → 嘉立创 epro2 / .epro 与原理图 DRC 警告 → 评估别人的 .epro）：读 [收尾交付](references/kicad-handoff.md)。DRC 0 不等于能交：交给人之前先跑 `route_lint.py`，只走 0/45/90、拐角只许 135°、长方形焊盘沿长轴出、一串线一个线宽，脚本在 `scripts/handoff/`、`scripts/epro_review/`（C08B 取值写死，开头注明换板要改的地方）。
 
