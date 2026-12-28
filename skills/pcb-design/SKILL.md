@@ -1,7 +1,7 @@
 ---
 name: pcb-design
 metadata:
-  version: "0.9.15"
+  version: "0.9.16"
 description: 绘制、整理或评审电路原理图，以及设计或评审 PCB 时使用；覆盖保电路重画、逐脚核对、布局布线、打板文件和首板调试。
 ---
 
@@ -463,4 +463,4 @@ KiCad 板布完后的收尾交付（走线整洁度 lint/整理/分块看图 →
 - 《电子学的艺术（原书第 3 版）上册》中译本（机械工业出版社）第 1–8 章，扫描本经 macOS Vision OCR + 原图核数（摘录见 `references/aoe3-cn-notes.md`；电源、数字、PCB 制作在下册，未读）
 - 华秋 PCB「PCB布局七大黄金法则」：Mako 提供的七张截图（2026-11-01；仅作布局线索，图中数值未验证）；TI CC23xx/CC27xx 布局指南 https://www.ti.com/tw/lit/pdf/swra834；ADI 混合信号布局 https://www.analog.com/en/resources/analog-dialogue/articles/what-are-the-basic-guidelines-for-layout-design-of-mixed-signal-pcbs.html；TI AFE79xx 布局指南 https://www.ti.com/lit/an/sbaa405a/sbaa405a.pdf。
 - 嘉立创 EDA 专业版官方仿真文档 `https://prodocs.easyeda.com/cn/simulation/new-simulation-device/`、`spice-number-and-pin-number/`（2026-11-22 核查）。
-- XIAO 穿戴主控集成对照（`XIAO nRF52840 Sense` 优先，含 `SPICExLAB/EITWatch_Hardware` 与 `Het-Bhavsar/loop0` 一手原理图/Gerber/固件拆读）：见 [XIAO 穿戴集成与开源参考防坑](references/xiao-wearable-integration.md)（2026-12-26 核查）。
+- XIAO 穿戴主控集成对照（`XIAO nRF52840 Sense` 优先，含 `SPICExLAB/EITWatch_Hardware`、`Het-Bhavsar/loop0` 与 `mattt21/torc` 一手原理图/Gerber/固件拆读）：见 [XIAO 穿戴集成与开源参考防坑](references/xiao-wearable-integration.md)（2026-12-27 更新）。

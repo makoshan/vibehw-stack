@@ -1,7 +1,7 @@
 ---
 name: pcb-autoroute
 metadata:
-  version: "0.10.7"
+  version: "0.10.8"
 description: >-
   KiCad 板子"不手工布线"的可复现流水线：布局脚本 → Specctra DSN → Freerouting 家族自动布线器 → SES 回导 →
   清残线/加宽电源/铺地 → 原生 DRC → 嘉立创工艺规则复核，每一步留脚本和 JSON 证据。来源：MAKO 手表载板
@@ -35,7 +35,7 @@ description: >-
 
 **基础错误不能只靠口头提醒。** AI生成、自动布线或SES回导后，执行[基础错误门禁](references/basic-errors.md)：`python3 scripts/basic_gate.py <PCB> --out <新的证据目录>`。它运行本次原生DRC，包含警告/排除项，关键规则被关闭也拦；缺工具/报告记未验证。每个新增检查先用故意错误的独立副本验证，再跑正常板。布局质量、电气额定值、RF和实物必须另审；不能拿角度或过孔数量直接代替这些判断。
 
-有带来源的网络/布局声明时，再执行[专项布局门禁](references/layout-gate.md)：使用KiCad Python运行`layout_gate.py <PCB> <规则JSON> --out <新的证据目录>`。按实际铜检查敏感网避让、线长/焊盘路径、参考层/地覆盖、侵孔与铜净空；缺RF安装位或去耦回流证据列未验证。只读源板，正常和故意错误板分别实跑。
+有带来源的网络/布局声明时，再执行[专项布局门禁](references/layout-gate.md)：使用KiCad Python运行`layout_gate.py <PCB> <规则JSON> --out <新的证据目录>`，并对纯文本 `.kicad_pcb` 运行免 GUI 的 `python3 scripts/pcb_2d_copper_gate.py <PCB> <规则JSON>`（内置 36 反 12 正 `--self-test`：核 DNP/手焊弹簧零钢网 `nopaste_hygiene`、裁除采样/星点焊盘框后的 2D 开尔文铜皮隔离 `kelvin_star_isolation` 与共线碎段合并相邻层平行串扰重叠 `parallel_crosstalk`）。按实际铜检查敏感网避让、线长/焊盘路径、参考层/地覆盖、侵孔与铜净空；缺RF安装位或去耦回流证据列未验证。只读源板，正常和故意错误板分别实跑。
 
 ## 密板尾部搜索：先限时，再扩大
 
