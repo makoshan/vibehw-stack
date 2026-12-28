@@ -1,7 +1,7 @@
 ---
 name: pcb-autoroute
 metadata:
-  version: "0.10.5"
+  version: "0.10.7"
 description: >-
   KiCad 板子"不手工布线"的可复现流水线：布局脚本 → Specctra DSN → Freerouting 家族自动布线器 → SES 回导 →
   清残线/加宽电源/铺地 → 原生 DRC → 嘉立创工艺规则复核，每一步留脚本和 JSON 证据。来源：MAKO 手表载板
@@ -115,6 +115,8 @@ C08B 实测（6b547f2、c04311d）：thru3 IMU_SCL 已证实（39 mm、3 孔）�
 - 板子没有穿层的 GND（没有 THT、没有 GND 过孔）时别铺背面地：全是孤岛，`isolated_copper` 一堆。只铺有 GND 焊盘的那一面。
 - 1.9.0 的耗时随密度非线性：42 封装 4 分钟，53 封装 40 分钟还在优化；密板先减件再布，或者把 `-mp` 调小。
 - **FreeRouting 1.9.0 强制 `-mt 1`、KiCad 10 `.kicad_pro` 写实类间距与 `.kicad_dru` 硬锁射频禁铜。** 情形：用 KiCad 10 脚本生成 `.kicad_pcb`/`.dsn` 喂给 FreeRouting 1.9.0 自动布线，或由外部/定制版 KiCad 构建跑完 DRC 准备出制造包。规则：① 调用 FreeRouting 1.9.0 一律写死 **`-mt 1`** 并保留 stdout 末段日志，严禁 `-mt 4` 多线程优化及静默丢弃 stdout；② KiCad 10 `.kicad_pro` 须同时写 `net_settings.classes[0].clearance`（仅写 `board.design_settings.rules` 盖不住默认 `0.20 mm`），两层板最小默认过孔取 `0.60/0.30 mm`（孔环 `0.15 mm`，防 `0.50/0.30 mm` 报 `<0.125 mm`）；③ 天线禁铜区用 `.kicad_dru` 的 `A.insideArea(...)` / `A.intersectsArea(...)` 拦截 Track/Via/Zone/非 NPTH Pad，且若经定制版 KiCad 出板须用标准发行版 `kicad-cli` 重跑 `--schematic-parity --refill-zones` 做第二意见防铺铜内短路漏报。证据：2026-12-25 `SleepAudio AFE_ADS1292_V1` 同份无错 `.dsn` 在 1.9.0 `-mt 4` 下凭空产生 20 处短路/间距违规，官方 stdout 明确告警多线程优化损坏路由，仅改 `-mt 1` 即归 0；同年 Backplane 定制构建评审日志提示旧构建 DRC 可能漏报铺铜内短路须以标准 KiCad 10 复核。置信：高（单变量对照立证归 0 + 工具官方告警文本证实）。
+- **KiCad 10 空仓脚本生板与 FreeRouting 导出四条防错门禁。** 情形：脚本从零生成 `.kicad_sch`/`.kicad_pcb`、自动布线回导并过 `--schematic-parity`。规则：① 旋转封装（如 TQFP-32 旋 270°、0603 旋 90°）时，封装内每个 `(pad ... (at x y angle))` 必须写**板级绝对角度**（漏加封装角会致焊盘互短）；② 导出 Specctra `.dsn` 前先在子进程剥离 GND 铺铜，强迫 FreeRouting 100% 显式连地防切出孤立“地岛”，回导 `.ses` 时单次 `pcbnew.LoadBoard` + `ZONE_FILLER` 铺铜（避同进程二次 `LoadBoard` 触发 SWIG 崩溃）；③ 跨网原理图用 `global_label`，PCB 未连脚显式写 `unconnected-(REF-PIN-PadN)`（`/` 转义 `{slash}`）消清 `--schematic-parity` 错配；④ 细间距 IC（如 `0.50 mm` TQFN-16 功放）的粗线规则不可一刀切卡死焊盘，须先 `0.25 mm` 短扇出再加宽至 `0.50 mm` 差分线。证据：2026-12-25 `SleepAudio AFE_ADS1292_V1` 与 `Dock_Main_V1` 双板空仓盲画实战逐一踩中并修净，最终双板分别以 13.3 分（21 孔）与 16.0 分（28 孔）达成 `0 ERC / 0 DRC / 0 未连 / 0 一致性` 与 100% 阻容基础库。置信：高（双板零信任复测闭环）。
+- **KiCad 10 `.kicad_dru` 静默失效防呆、光绘像素级禁铜直测与 DNP 同步门禁。** 情形：用脚本生成/修改 `.kicad_dru` 与 `.kicad_pcb` 跑自动布线或含 `(dnp yes)` 选贴跳线时，DRC 自报 `0` 错却实际把射频禁铜区铺满或图板一致报错。规则：① 所有 `.kicad_dru` 必须跑 `python3 skills/pcb-autoroute/scripts/kicad_dru_lint.py <board.kicad_dru> --pcb <board.kicad_pcb> --sch <board.kicad_sch>`（内置 1 正 5 反 `--self-test`），拦截 KiCad 10 `via_drill` 非法关键字（必须用 `hole_size`，否则静默中止后续全部规则解析）、`(priority N)` 写在 `(severity ...)` 之前令规则静默失效、脚本剥离铺铜（如按 `(zone` 切片）误删 `BLE_ANT_KEEPOUT` 等命名禁区，以及原理图 `(dnp yes)` 未同步到 PCB 封装 `(attr ... dnp)`；② 射频/天线禁铜区交付前必须直接从最终锁定 Gerber `.zip` 以 `gerbv` 508 DPI 渲染并在禁区裁剪框实测铜像素面积为 `0.00 mm² (0 px)`，同时对禁区注入 GND 走线与收窄电源线宽做双反例必红校验。证据：2026-12-26 `SleepAudio V1.2 → V1.3` 实查抓出 `XIAO_Host V1.2` 因 `split("  (zone\n    (net ")[0]` 截空 `BLE_ANT_KEEPOUT` 且 `.kicad_dru` 误用 `via_drill` 致 DRC 假绿，实测 Gerber 禁区双面各残留 `214.59 mm² (85,835 px)`；修通 `hole_size` 与禁区后像素直测归 `0.00 mm² (0 px)`，双反例必红，`AFE_ADS1292 V1.3` 的 `R_COMREF` 同步 `attr dnp` 后 `--schematic-parity` 归 `0`。置信：高（Gerber 像素直测前后对照 + 双反例 + `kicad_dru_lint.py` 自动拦截闭环）。
 - Freerouting 1.9.0 遇到**翻到背面的 roundrect 焊盘**会在优化阶段反复抛 `FloatPoint.rotate ... p_point is null`，不写 SES 也不退出（载板 v0.19 的 XIAO 底面镜像盘）。把那几个焊盘改成 `rect` 就好；同一板上 U1 的 roundrect 半孔盘没触发，所以是特定组合，别指望它自己恢复，看到 NullPointerException 就 `pkill`。
 - 停止布线器前按命令行和 cwd 核对任务归属，优先用本任务进程句柄或明确 PID；禁止宽泛 pkill。
 - **从现成板派生、换件后重布**（局部补不完就全流程、全撤保留扇出、拆线变差就撤回、工程文件随板加载、参考地核实际填铜和接地）：见 [派生板重布](references/derived-board-reroute.md)。

@@ -1,6 +1,6 @@
 ---
 name: jlc-order
-version: 0.2.3
+version: 0.2.4
 description: >-
   在嘉立创（jlc.com / jlc-smt.com）下 PCB 打样单 + 经济型/标准型 SMT 贴片单的实操流程：先算价、出纯 Gerber 制造包、
   校验 Gerber→网表连通同构、网页下单、随单传 Gerber、回读原件直出正反面实物仿真预览图、进 SMT 传 BOM/坐标做匹配，停在付款前。来源：MAKO 手表载板 v0.16 第一次真实下单
@@ -20,6 +20,9 @@ description: >-
 - **贴片间距门：DRC 0 不等于贴得上。** 下单前跑 `pcb-design/scripts/dfm/` 下的两个脚本：先查 courtyard 有没有包住焊盘，再按 CPL 量同面 0201–0805 阻容的本体间隙（< 0.10 mm 就报；IC、连接器不查；阈值置信低）。外来工程拿不到 KiCad 板时，至少跑 CPL 那个。这次是工程师在 DFM 人工确认环节拦下的（SMT 单选了「不允许系统自动确认」）。2026-11-08 Y27：48 颗 0201 被判相互干涉，根因是导入封装的 courtyard 比焊盘还小，DRC 报不出来（见 `pcb-design` 阶段 3）。
 - 有一份放行审核文件（例：`2.0/pcb/carrier/REVIEW_v16.md`）：封装与原厂图纸、供电预算、制造文件复核、用户要勾的实物项。
 - **复核结论绑设计指纹，上传前由脚本判门**：制造复核做完用 `scripts/review_gate.py record <工程目录> --verdict ok|issues [--summary …] [--issue …]`（issues 必须逐条写，最多 8 条）记到 `<工程目录>/.review/review.json`；**上传 Gerber/BOM/CPL 前 `scripts/review_gate.py check <工程目录>` 必须退出 0（current 且 ok）**。退出 2（none，没记录）、3（stale，复核后设计文件变了，会列出改了哪些）就先做复核；退出 1（current 但有问题）就先改。唯一例外是 Mako 本人当轮原话说「不复核直接下」，记进 HANDOFF。指纹 = 板、原理图、工程、规则、STEP、DXF、Gerber、钻孔、BOM、CPL 文件的「相对路径 + 内容 sha256」，出包目录和 `.review/` 不算；`--exclude` 只能在 record 时加，check 不收。自检 `scripts/test_review_gate.py`。
+- **封装叠原厂机械图纸核验硬锁**：凡新建或改动的封装（连接器、侧插排针、模组与焊盘阵列），必须逐项比对原厂 PDF 机械图的焊盘尺寸、引脚间距与 1 脚朝向；未过比对禁止放行 Gerber/ZIP 打包（不只记警告）。
+- **布线前置立创实时库存、全基础库与 `standard_only` 门禁**：原理图冻结、进入布局布线前先查真实立创现货库存、基础/扩展库分类与贴片档位：① 拦截低库存冷门件并选定同封装高库存替代 C 号；② 常规分压/滤波阻容优先压进 100% 立创基础库（省每颗扩展料 ¥20 换料费）；③ 提前识别强制 `standard_only` 贴片模组，避免结算页才发现经济型不可选。
+- **放行审核自带「下单前未决项活账本」**：放行审核文件（`REVIEW_*.md`）固定拆成「已验证（附实测命令与数值）」与「下单前须人工核对项（连接器 1 脚朝向、对插吃深、第三方模块外廓、实时库存复核）」两栏，禁止把估算或未确认项混写成既定结论。
 - **付款、发票抬头、收货地址、账号登录：用户自己做。** 登录用用户的 Chrome（`claude-in-chrome`），不要用 Browser 面板——嘉立创要账号，站内计价页不登录也能看价。
 - **claude-in-chrome 连不上时**（`list_connected_browsers` 为空）：`chrome-devtools` MCP 会自己拉起一个**独立配置**的 Chrome，没有用户的登录态——请用户在这个窗口里登录一次，登录后就能照常操作（2026-09-26 实测）。判断是否已登录：看 member.jlc.com 右上角「客编 XXXX」、余额不是「--」。它的 `take_snapshot filePath` 只能写到项目目录（scratchpad 会被拒），写完读完就删；用户可能同时在用这个窗口、会关掉标签页，页面报 No page found 时先 `list_pages`。
 
