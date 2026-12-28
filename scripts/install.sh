@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vibehw-stack 一键安装脚本（把 23 个硬件技能软链到 Claude Code / Codex / Agent Skills 目录）
+# vibehw-stack 一键安装脚本（把 26 个硬件技能软链到 Claude Code / Codex / Agent Skills 目录）
 # 用法：
 #   bash scripts/install.sh
 #   bash scripts/install.sh --with-pcbdb      # 同时从 GitHub Release 下载 6,197 块开源板 + 5.6 万立创 C 号参考库（约 55 MB 压缩包）
