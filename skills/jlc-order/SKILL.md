@@ -1,9 +1,9 @@
 ---
 name: jlc-order
-version: 0.2.4
+version: 0.2.1
 description: >-
   在嘉立创（jlc.com / jlc-smt.com）下 PCB 打样单 + 经济型/标准型 SMT 贴片单的实操流程：先算价、出纯 Gerber 制造包、
-  校验 Gerber→网表连通同构、网页下单、随单传 Gerber、回读原件直出正反面实物仿真预览图、进 SMT 传 BOM/坐标做匹配，停在付款前。来源：MAKO 手表载板 v0.16 第一次真实下单
+  网页下单、随单传 Gerber、回读原件直出正反面实物仿真预览图、进 SMT 传 BOM/坐标做匹配，停在付款前。来源：MAKO 手表载板 v0.16 第一次真实下单
   （2026-09-16），v0.19D 新版页面与两次提交后返工（2026-09-26），以及 12 笔跨状态订单与平台前端源码复核（2026-12-21），含每一步的页面顺序、必填项、隐藏坑和文件格式。Use when: 用户说"打板/下单/贴片/嘉立创/
   JLC/看价格/SMT 报价/出 Gerber 上传"，或问经济型贴片能不能做、换料费怎么算、为什么订单没有实物仿真图预览。前提是板子已过 pcb-autoroute
   的 ROUTING_ONLY_PASS；付款、发票、地址永远由用户自己操作。同平台的 3D 打印外发（外壳/树脂件）见 jlc-3dp。
@@ -19,10 +19,7 @@ description: >-
 - **BOM 料号的焊盘要和你的封装对得上（不只是「封装名像」）**：拿立创旧接口的封装焊盘按编号拟合到自己封装（转角 + 平移），最优残差要远小于次优。2026-09-27 EMG4 v09 J5：1.27 1×2 贴片排针 C2881569（X1311WVS-02J **R1**）的交错脚是 KiCad `Pin1Left` 的镜像，任何角度都贴不上（残差 49.6 mil，次优 50.0）；同系列 **R2** C2881608 残差 2 mil。交错脚排针、侧插座子这类有左右手性的件必查。脚本：tiny-ai-watch 仓 `candidates/eda_check/add_3d.py`（同时给嘉立创 EDA 补 3D）。
 - **贴片间距门：DRC 0 不等于贴得上。** 下单前跑 `pcb-design/scripts/dfm/` 下的两个脚本：先查 courtyard 有没有包住焊盘，再按 CPL 量同面 0201–0805 阻容的本体间隙（< 0.10 mm 就报；IC、连接器不查；阈值置信低）。外来工程拿不到 KiCad 板时，至少跑 CPL 那个。这次是工程师在 DFM 人工确认环节拦下的（SMT 单选了「不允许系统自动确认」）。2026-11-08 Y27：48 颗 0201 被判相互干涉，根因是导入封装的 courtyard 比焊盘还小，DRC 报不出来（见 `pcb-design` 阶段 3）。
 - 有一份放行审核文件（例：`2.0/pcb/carrier/REVIEW_v16.md`）：封装与原厂图纸、供电预算、制造文件复核、用户要勾的实物项。
-- **复核结论绑设计指纹，上传前由脚本判门**：制造复核做完用 `scripts/review_gate.py record <工程目录> --verdict ok|issues [--summary …] [--issue …]`（issues 必须逐条写，最多 8 条）记到 `<工程目录>/.review/review.json`；**上传 Gerber/BOM/CPL 前 `scripts/review_gate.py check <工程目录>` 必须退出 0（current 且 ok）**。退出 2（none，没记录）、3（stale，复核后设计文件变了，会列出改了哪些）就先做复核；退出 1（current 但有问题）就先改。唯一例外是 Mako 本人当轮原话说「不复核直接下」，记进 HANDOFF。指纹 = 板、原理图、工程、规则、STEP、DXF、Gerber、钻孔、BOM、CPL 文件的「相对路径 + 内容 sha256」，出包目录和 `.review/` 不算；`--exclude` 只能在 record 时加，check 不收。自检 `scripts/test_review_gate.py`。
-- **封装叠原厂机械图纸核验硬锁**：凡新建或改动的封装（连接器、侧插排针、模组与焊盘阵列），必须逐项比对原厂 PDF 机械图的焊盘尺寸、引脚间距与 1 脚朝向；未过比对禁止放行 Gerber/ZIP 打包（不只记警告）。
-- **布线前置立创实时库存、全基础库与 `standard_only` 门禁**：原理图冻结、进入布局布线前先查真实立创现货库存、基础/扩展库分类与贴片档位：① 拦截低库存冷门件并选定同封装高库存替代 C 号；② 常规分压/滤波阻容优先压进 100% 立创基础库（省每颗扩展料 ¥20 换料费）；③ 提前识别强制 `standard_only` 贴片模组，避免结算页才发现经济型不可选。
-- **放行审核自带「下单前未决项活账本」**：放行审核文件（`REVIEW_*.md`）固定拆成「已验证（附实测命令与数值）」与「下单前须人工核对项（连接器 1 脚朝向、对插吃深、第三方模块外廓、实时库存复核）」两栏，禁止把估算或未确认项混写成既定结论。
+- **复核结论绑设计指纹，上传前由脚本判门**：制造复核做完用 `scripts/review_gate.py record <工程目录> --verdict ok|issues [--summary …] [--issue …]`（issues 必须逐条写，最多 8 条）记到 `<工程目录>/.review/review.json`；**上传 Gerber/BOM/CPL 前 `scripts/review_gate.py check <工程目录>` 必须退出 0（current 且 ok）**。退出 2（none，没记录）、3（stale，复核后设计文件变了，会列出改了哪些）就先做复核；退出 1（current 但有问题）就先改。唯一例外是 Mako 本人当轮原话说「不复核直接下」，记进 HANDOFF。指纹 = 板、原理图、工程、规则、STEP、DXF、Gerber、钻孔、BOM、CPL 文件的「相对路径 + 内容 sha256」，出包目录和 `.review/` 不算；`--exclude` 只能在 record 时加，check 不收。借自 Backplane `docs/order.md`（none/stale/current）；自检 `scripts/test_review_gate.py`。
 - **付款、发票抬头、收货地址、账号登录：用户自己做。** 登录用用户的 Chrome（`claude-in-chrome`），不要用 Browser 面板——嘉立创要账号，站内计价页不登录也能看价。
 - **claude-in-chrome 连不上时**（`list_connected_browsers` 为空）：`chrome-devtools` MCP 会自己拉起一个**独立配置**的 Chrome，没有用户的登录态——请用户在这个窗口里登录一次，登录后就能照常操作（2026-09-26 实测）。判断是否已登录：看 member.jlc.com 右上角「客编 XXXX」、余额不是「--」。它的 `take_snapshot filePath` 只能写到项目目录（scratchpad 会被拒），写完读完就删；用户可能同时在用这个窗口、会关掉标签页，页面报 No page found 时先 `list_pages`。
 
@@ -39,7 +36,7 @@ description: >-
 
 ## 2. 出制造包（KiCad 10）
 
-**出包走 `scripts/fab_stage.sh`，不从工作区直出**：`fab_stage.sh [--review 工程目录] [--pin 板文件]... <提交> <输出根目录> -- <出包命令…>`；加 `--review` 时按该提交里的文件再跑一次 `review_gate.py check`，不是 current 且 ok 就拒。它先确认提交在 origin/main 上（不在就拒，先推送再 `git fetch`），`git archive` 到临时目录、在那里跑出包命令，命令把文件写进 `$FAB_OUT`（`<目标>.staging`）；命令失败或退出 0 却没出文件都算失败；成功后写 `SOURCE.json`（提交号、树号、每个输出文件 sha256；`--pin` 的源文件按 yuanli-band `host/fab_pin.py` 的 blob + sha256 格式记）再改名成 `fab-<YYYYMMDD>-<sha8>`，目标已存在就拒、不覆盖。下面的 `export_fab.sh` 这类脚本当作出包命令传进去，输出目录改读 `$FAB_OUT`。
+**出包走 `scripts/fab_stage.sh`，不从工作区直出**：`fab_stage.sh [--review 工程目录] [--pin 板文件]... <提交> <输出根目录> -- <出包命令…>`；加 `--review` 时按该提交里的文件再跑一次 `review_gate.py check`，不是 current 且 ok 就拒。它先确认提交在 origin/main 上（不在就拒，先推送再 `git fetch`），`git archive` 到临时目录、在那里跑出包命令，命令把文件写进 `$FAB_OUT`（`<目标>.staging`）；命令失败或退出 0 却没出文件都算失败；成功后写 `SOURCE.json`（提交号、树号、每个输出文件 sha256；`--pin` 的源文件按 yuanli-band `host/fab_pin.py` 的 blob + sha256 格式记）再改名成 `fab-<YYYYMMDD>-<sha8>`，目标已存在就拒、不覆盖。下面的 `export_fab.sh` 这类脚本当作出包命令传进去，输出目录改读 `$FAB_OUT`。借自 Backplane `docs/design-review.md`「从提交出包」。
 
 `2.0/pcb/carrier/export_fab.sh <board>`：`kicad-cli pcb export gerbers`（F/B Cu、F Paste、F/B Silk、F/B Mask、Edge，`--use-drill-file-origin`）+ `export drill`（Excellon mm，PTH/NPTH 分开，含 map）+ `export pos --side front --exclude-dnp` + 从 design.json 生成 BOM（MPN 表手写在脚本里）。然后：
 - **上传 Gerber 严守「纯 ASCII 标准 Gerber + 钻孔平铺 zip」**（所有光绘与钻孔文件直接平铺在 zip 根目录，**严禁建子目录，严禁把 `.pdf` 尺寸图、说明 `.txt`、`pos/bom/json`、`.step` 或中文文件名塞进上传 zip**；打包后跑 `python3 scripts/fab_facts.py <zip> --strict-zip` 退出 0）：带子目录或混入 `.pdf/.txt` 的包虽然裸板人工审单能收，但会触发平台后台自动转 Gerber 失败（弹窗报「您上传的PCB文件转Gerber暂未成功，下SMT时可能看不到仿真图」，SMT 2D 预览报「未检测到有效的 gerber / 未获取到PCB图形数据」，在线沉头孔/补强标记编辑器也会被锁在「当前功能仅支持有仿真图！」）。工艺公差与分选要求一律填进下单页「工程确认备注」文本框；确需发给工程师的尺寸 PDF 留在本地复核目录，仅在订单「工程文件交流」窗口单独发送。
@@ -107,10 +104,7 @@ description: >-
      ③ **跟下 SMT 单核右侧 2D 板底预览**：若继续下 SMT 单，须在 **PCB 审核通过（状态变「待付款」）后**再从该行进 SMT（勿点提交成功页的「不等审核结果，继续去下SMT订单」），且上传 zip 必须通过 `--strict-zip` 无子目录/无 `.pdf` 混包。若审核通过后 SMT 匹配页右侧仍只有器件无板底（`POST /api/smtOrder/smtBomResultView/v1/getWebFileSuccess` 报「未检测到有效的gerber文件」），先用 `fab_facts.py --strict-zip` 剔净杂文件，再走订单「更多操作 → ①重新上传文件下单」原子生成新单并等过审后重进 SMT。
    - **证据**：2026-12-21 解析嘉立创 `pcbOrderList` 前端源码（`chunk 1911` `isShowPicsUrl` 状态码 `4/5` 硬判断与 `i(46940)` 占位图）并交叉核对同账号 12 笔历史订单——9 笔已发货硬板/软板在付款并完成 CAM 生产稿/人工拼板后展示带工艺边的生产稿仿真图（含此前未付时无图、发货后有图的 `Y14`），2 笔合并 SMT 软板因后端未回填 `pictureType=0` 发货后仍无图，3 笔未支付单（含已过市场审核待付款单）均恒显「暂无实物仿真图」且混入 `.pdf/.txt` 的送审包同步触发混包告警；`gerber_preview.py` 在 KiCad X2 圆弧双尾软板（`066c4f85`）与嘉立创 EDA 异形多翼软板（`aea48853`）真包上均一次出图，并通过缺板框、三边未闭合板框与 `--strict-zip` 子目录/PDF 混包 16 组正反例自检（结合 2026-09-26 `Y13→Y14` SMT 预览排障实测）。
    - **置信**：高（平台前端源码 + 12 笔跨状态实单回读 + 双 EDA 真包光绘重建与必败反例全闭环）。
-3. **PCB 订单详情对文件实测值与 Gerber→网表连通同构门禁**：
-   - 上传前对要传的 zip 跑 `scripts/fab_facts.py <zip> --strict-zip --bom jlc_smt_bom.csv --cpl jlc_smt_cpl.csv --out fab_facts.json`（从 Gerber/钻孔本身量铜层数、外形包络、最小镀铜孔、镀铜/非镀铜孔数、槽孔数、正反钢网焊盘数，并列出 BOM/CPL 对不上的位号；有问题退出 1），并核最终 `GTP/GBP` 钢网层在全部 DNP / 手焊排针焊盘处为 `0` 开窗、未塞孔散热焊盘为分块网格开窗、贴片铜皮与镀铜钻孔圆无意外相交（见 `pcb-design` 阶段 8）。提交后订单详情里的**层数、尺寸、最小孔、孔数逐项对这张表**，不对就停下查是填错还是传错文件；**板厚、颜色、表面处理、铜厚这类文件里没有的，照下单选项核**。尺寸是板框中心线包络，拼板单要对拼板 zip 量出来的数。嘉立创EDA 的 `PTH_Through.DRL` 已含 `PTH_Through_Via.DRL` 的过孔，脚本按坐标去重，表里有「跨文件重复孔」一行。自检 `scripts/test_fab_facts.py`。2026-11-10 阳性对照：D20N 包与 pcbnew 实量逐项相同（4 层、43.10×36.50、0.300、镀铜孔 266、钢网 305/222）；嘉立创EDA 主控 R4U3 包 4 层、43.10×36.50、0.300、BOM 46 行 110 位号 = CPL 110，与 README 相同。
-   - **最终制造包必过 Gerber→网表精确几何连通同构（`scripts/gerber_netlist_check.py`）**：对即将上传或从订单回读的 `.zip` 运行 `python3 scripts/gerber_netlist_check.py <zip> [--netlist sch.net] [--d356 board.d356]`，必须打印 `CERTIFIED` 并退出 `0`。KiCad Gerber X2 包直接提取各层铜皮（含 `%LPC*%` 负片挖空与复合孔径宏）及镀铜钻孔跨层连通分量，校验焊盘连通划分与包内 X2 网络声明（或 `--netlist` 原理图网表）1:1 双射同构；无 X2 属性包（嘉立创EDA 导出或去注释终包）配 `--d356`（如 `kicad-cli pcb export ipcd356`）按物理坐标锚定校验。凡检出亚微米铜丝桥接、`%LPC*%` 细缝割断铺铜/走线、过孔误入 NPTH 非镀孔文件、0 焊盘空包或未展开 `%SR%` 块指令，一律失败闭合退出 `1`；含 NPTH 非镀孔钻断与超大 PTH 吞没焊盘挖除、`G02/G03` 圆弧弓高 `MUST/MAY` 夹逼包络、孔径内部局部负片/中心孔 `Clip` 消解、未登记制板焊盘 `unlisted` 阻断及 `%LM/%LR/%LS` 孔径变换白名单。自检 `scripts/test_gerber_netlist_check.py`（39 组正反例），并在 4 层 10.5 万铜原子 / 647 镀孔实板上通过 X2 与 IPC-D-356 双模式阳性对照。
-   - **脚本或无头生成的 `.kicad_pcb` 含未填充铜区时，`kicad-cli pcb export gerbers` 不会自动铺铜。** 情形：用脚本生成含 `(zone ...)` 的 `.kicad_pcb`，跑 `kicad-cli pcb drc --refill-zones` 得 `0/0/0` 后直接导出 Gerber。规则：`--refill-zones` 仅在 DRC 内存里临时铺铜不写回板文件，导出的 Gerber 会整片丢铜；生成/改完板框或走线后必须先调 KiCad 同版 `pcbnew.ZONE_FILLER(b).Fill(b.Zones()); pcbnew.SaveBoard(...)` 把 `(filled_polygon ...)` 落盘，再导出 Gerber 并用 `gerber_netlist_check.py --d356` 验铜网同构 `CERTIFIED`。证据：2026-12-25 `SleepAudio_Dock_Main_V1` 首次跑 `--refill-zones` DRC 为 `0/0/0`，但 `gerber_netlist_check.py --d356` 当场抓出 `OPEN /GND`（25 个 GND 孤岛）；补入 `pcbnew.ZONE_FILLER` 落盘重导后同包转 `CERTIFIED`（26/26 网、0 短 0 断）。置信：高（真板正反对照直接证伪）。
+3. **PCB 订单详情对文件实测值**：上传前对要传的 zip 跑 `scripts/fab_facts.py <zip> --bom jlc_smt_bom.csv --cpl jlc_smt_cpl.csv --out fab_facts.json`（从 Gerber/钻孔本身量铜层数、外形包络、最小镀铜孔、镀铜/非镀铜孔数、槽孔数、正反钢网焊盘数，并列出 BOM/CPL 对不上的位号；有问题退出 1），并核最终 `GTP/GBP` 钢网层在全部 DNP / 手焊排针焊盘处为 `0` 开窗、未塞孔散热焊盘为分块网格开窗、贴片铜皮与镀铜钻孔圆无意外相交（见 `pcb-design` 阶段 8）。提交后订单详情里的**层数、尺寸、最小孔、孔数逐项对这张表**，不对就停下查是填错还是传错文件；**板厚、颜色、表面处理、铜厚这类文件里没有的，照下单选项核**。尺寸是板框中心线包络，拼板单要对拼板 zip 量出来的数。嘉立创EDA 的 `PTH_Through.DRL` 已含 `PTH_Through_Via.DRL` 的过孔，脚本按坐标去重，表里有「跨文件重复孔」一行。做法借自 Backplane `order/fabsrv/analysis.py`；自检 `scripts/test_fab_facts.py`。2026-11-10 阳性对照：D20N 包与 pcbnew 实量逐项相同（4 层、43.10×36.50、0.300、镀铜孔 266、钢网 305/222）；嘉立创EDA 主控 R4U3 包 4 层、43.10×36.50、0.300、BOM 46 行 110 位号 = CPL 110，与 README 相同。
 
 ## 4b. 取消重下（改版后换文件）
 
@@ -125,7 +119,6 @@ description: >-
 
 ## 已知坑
 
-- **脚本/无头生成含未填充铜区的 `.kicad_pcb` 直接 `kicad-cli pcb export gerbers` 会丢整片铜皮**：`--refill-zones` 只在 DRC 内存里生效不写盘；出 Gerber 前必经 `pcbnew.ZONE_FILLER` 落盘并跑 `gerber_netlist_check.py --d356` 验 `CERTIFIED`（4a-3）。
 - **未付款的 PCB/FPC 订单在嘉立创订单列表与详情弹窗 100% 恒显「暂无实物仿真图」**：前端硬锁 `orderStatus == 4/5`（生产中/已发货）才渲染生产稿缩略图，并非 Gerber 损坏；Agent 必须用 `scripts/gerber_preview.py` 从上传/回读 zip 生成正反面实物仿真图随单展示给用户核对（4a-2）。
 - **上传 Gerber zip 混入 `.pdf`、说明 `.txt` 或子目录** = 裸板人工能审但后台自动转 Gerber 失败，丢 SMT 2D 板底预览与在线编辑器；上传前必跑 `scripts/fab_facts.py <zip> --strict-zip`（§2、4a-2）。
 - SMT 预览只有器件、没有板子 = 这张 PCB 单进 SMT 太早或 Gerber 解析缺失；先过 `--strict-zip`，再用「①重新上传文件下单」等 PCB 过审后再进 SMT（4a-2）。

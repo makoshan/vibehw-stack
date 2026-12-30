@@ -59,12 +59,3 @@ KPY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/
   5. GND 被大量走成线（C07 r4c 927 mm）就是平面不够的信号，先改叠层再布线。
 - **证据**：C07 r3/r4c 原生 DRC 只剩丝印违规，但 6 层只有 In1 一层地平面，敏感线 1870 / 1797 段走在无参考平面层，对干扰源冲突 196 / 121 处；对照板层规则转 PASS、冲突降到 13。实现：原力手环 `v12/compact16-proto-20261022/watch-release/{layout-policy.json,make_layout_rules.py,layout_gate.sh}`，提交 7185c580。平面判据（GND 铺铜 ≥ 板面积 70%）、避让 0.3 mm、缺口 0.5 mm² 都是假设、未实测。
 - **置信**：中（两块板同一问题；阈值未经实测）。
-
-## 纯文本 2D 铜皮几何与零钢网门（免 GUI / Linux CI 直跑）
-
-对无需铺铜引擎即可判定的三类出包几何硬伤，运行 `python3 scripts/pcb_2d_copper_gate.py <board.kicad_pcb> <manifest.json>`（自检 `python3 scripts/pcb_2d_copper_gate.py --self-test`）：
-1. `nopaste_hygiene`：校验声明 DNP 位号具 `(attr ... dnp)` 且全板 DNP 与手焊弹簧/触点排在 `F.Paste`/`B.Paste` 为 `0` 焊盘（内置注入 `F.Paste` 变异自证）。
-2. `kelvin_star_isolation`：证明含检流/星点焊盘时采样端与负载端物理连通，裁除该焊盘包围框后两侧完全断开（内置外环绕框跨接线变异自证，抓焊盘外中段 T 接桥）。
-3. `parallel_crosstalk`：先合并同层共线切碎线段，再按条带解析裁剪统计相邻信号层/同层平行重叠长度（`|cos θ| >= 0.95` 且中心距 `<= max_perp_mm`，放行 90° 正交交叉，内置 3 段切碎平行攻击线与正交交叉双自证）。
-
-圆头和圆角矩形焊盘按铜轮廓参与连通和投影检查，圆弧离散的最大弓高为 0.001 mm。圆角比例超出 0–0.5 或存在尚未建模的倒角时，该网的检查返回 `UNVERIFIED`。 [KiCad 焊盘定义](https://docs.kicad.org/doxygen/classPAD.html)
